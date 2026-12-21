@@ -5,7 +5,7 @@ import './style.css';
 type Evidence = { id:string; document_id:string; title:string; url:string; anchor:string|null; section:string[]; text:string; kind:string; retrieval_reasons:string[]; topic_ids?:string[] };
 type Results = { warnings?:string[]; mode:string; search_id:string; results:Evidence[]; trace:{ retrieval_ms:number } };
 type Topic = {id:string;label:string;size:number};
-type Answer = { answer?:string; coverage_status:string; citations:{handle:string;url:string;anchor:string|null}[] };
+type Answer = { answer?:string; status_message?:string; coverage_status:string; citations:{handle:string;url:string;anchor:string|null}[] };
 const modes = [['lexical','Keyword'],['vector','Semantic'],['hybrid','Hybrid'],['zero','Topic-guided'],['zero_structure','Topic and link-guided']];
 
 function source(url:string, anchor:string|null) {
@@ -62,8 +62,9 @@ function App() {
     if (!results) return;
     setBusy(true); setStatus('Generating answer…');
     try {
-      setAnswer(await post<Answer>('answers',{search_id:results.search_id}));
-      setStatus('Answer request complete.');
+      const response = await post<Answer>('answers',{search_id:results.search_id});
+      setAnswer(response);
+      setStatus(response.coverage_status === 'unverified' ? 'Answer unavailable.' : 'Answer request complete.');
     } catch(error) { setStatus(String(error)); }
     finally { setBusy(false); }
   }
@@ -110,7 +111,7 @@ function App() {
     <p role="status">{status}</p>
     {!!comparison.length && <section><h2>Mode comparison</h2><div className="comparison">{comparison.map(run=><div key={run.mode}>
       <h3>{modes.find(([key])=>key===run.mode)?.[1]}</h3><p>{Math.round(run.trace.retrieval_ms)} ms</p>
-      <ol>{run.results.map(row=><li key={row.id}><a href={source(row.url,row.anchor)}>{row.title}</a></li>)}</ol>
+      <ol>{run.results.map(row=><li key={row.id}><a target="_blank" rel="noopener noreferrer" href={source(row.url,row.anchor)}>{row.title}</a></li>)}</ol>
     </div>)}</div></section>}
     {topics && <section><h2>{topicName || 'Topics'}</h2>
       {topicName && <button type="button" onClick={()=>explore()}>Root topics</button>}
@@ -118,7 +119,7 @@ function App() {
       {!!related.length && <ul aria-label="Related topics">{related.map(topic=><li key={topic.id}>
         <button type="button" onClick={()=>explore(topic)}>{topic.label}</button>
       </li>)}</ul>}
-      {representatives.map(row=><details key={row.id}><summary>{row.title}</summary><p>{row.text}</p><a href={source(row.url,row.anchor)}>Open source</a></details>)}
+      {representatives.map(row=><details key={row.id}><summary>{row.title}</summary><p>{row.text}</p><a target="_blank" rel="noopener noreferrer" href={source(row.url,row.anchor)}>Open source</a></details>)}
     </section>}
     {edges && <section><h2>Passage neighborhood</h2><table><thead><tr><th>Type</th><th>Target</th><th>Link or weight</th></tr></thead>
       <tbody>{edges.map((edge,i)=><tr key={i}><td>{String(edge.type)}</td><td>{String(edge.target_url ?? edge.target ?? '')}</td>
@@ -127,15 +128,15 @@ function App() {
     {!!results?.results.length && <div className="actions">
       <button type="button" onClick={generate} disabled={busy}>Generate answer</button>
     </div>}
-    {answer && <section aria-label="AI answer"><h2>AI answer</h2><p>{answer.answer ?? ('Coverage status — ' + answer.coverage_status)}</p>
-      <ul>{answer.citations.map(item=><li key={item.handle}><a href={source(item.url,item.anchor)}>{item.handle} source</a></li>)}</ul>
+    {answer && <section aria-label="AI answer"><h2>AI answer</h2><p>{answer.answer ?? answer.status_message ?? ('Coverage status — ' + answer.coverage_status)}</p>
+      <ul>{answer.citations.map(item=><li key={item.handle}><a target="_blank" rel="noopener noreferrer" href={source(item.url,item.anchor)}>{item.handle} source</a></li>)}</ul>
     </section>}
     {[...pages.values()].map(rows=><article key={rows[0].document_id}>
-      <h2><a href={rows[0].url}>{rows[0].title || rows[0].url}</a></h2>
+      <h2><a target="_blank" rel="noopener noreferrer" href={rows[0].url}>{rows[0].title || rows[0].url}</a></h2>
       {rows.map(row=><details key={row.id} open={row===rows[0]}>
         <summary>{row.section.join(' › ') || 'Source excerpt'}</summary>
         <p className="excerpt">{row.text}</p>
-        <p><a href={source(row.url,row.anchor)}>Open source</a> · {row.retrieval_reasons.join(', ')}</p><button type="button" onClick={()=>inspect(row.id)}>Inspect links</button>
+        <p><a target="_blank" rel="noopener noreferrer" href={source(row.url,row.anchor)}>Open source</a> · {row.retrieval_reasons.join(', ')}</p><button type="button" onClick={()=>inspect(row.id)}>Inspect links</button>
       </details>)}
     </article>)}
     <details onToggle={event=>{if(event.currentTarget.open && !diagnostics) fetch('/api/v1/index/status').then(response=>response.json()).then(setDiagnostics).catch(()=>setStatus('Diagnostics unavailable.'));}}>

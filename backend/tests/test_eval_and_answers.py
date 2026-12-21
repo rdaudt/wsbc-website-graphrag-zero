@@ -23,6 +23,15 @@ def test_answer_citations_must_match_server_supplied_handles():
         validate_answer(valid | {"answer": "Evidence [S2]"}, evidence)
 
 
+@pytest.mark.parametrize("coverage", [["sufficient"], {"status": "sufficient"}])
+def test_answer_rejects_non_string_coverage_status(coverage):
+    evidence = {"S1": {"id": "p1", "url": "https://www.worksafebc.com/en/example", "anchor": "scope"}}
+    payload = {"answer": "Evidence [S1]", "citations": ["S1"], "coverage_status": coverage}
+
+    with pytest.raises(ValueError, match="Invalid coverage status"):
+        validate_answer(payload, evidence)
+
+
 def test_requested_answer_uses_one_transport_and_rejects_unknown_ids(monkeypatch):
     import io
     import json
@@ -44,5 +53,49 @@ def test_requested_answer_uses_one_transport_and_rejects_unknown_ids(monkeypatch
         return io.BytesIO(json.dumps({"choices": [{"message": {"content": generated}}]}).encode())
 
     monkeypatch.setattr(api, "urlopen", fake_response)
-    assert api.answers(api.AnswerRequest(search_id=key))["coverage_status"] == "unverified"
+    result = api.answers(api.AnswerRequest(search_id=key))
+    assert result["coverage_status"] == "unverified"
+    assert result["failure_reason"] == "unverified_citations"
     assert len(calls) == 1
+
+
+
+@pytest.mark.parametrize(("failure", "expected"), [
+    ("quota", "provider_quota"),
+    ("timeout", "provider_transport"),
+    ("truncated", "answer_truncated"),
+    ("bad_json", "invalid_answer_format"),
+])
+def test_answer_failure_explains_why_without_disclosing_provider_body(monkeypatch, failure, expected):
+    import io
+    import json
+    import time
+    from urllib.error import HTTPError
+
+    from app import api
+
+    key = "00000000-0000-0000-0000-000000000001"
+    monkeypatch.setitem(api.evidence_cache, key, (time.monotonic(), "Example", [{"text": "Example"}]))
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setenv("WSBC_ANSWER_MODEL", "fixture")
+    calls = []
+
+    def response(request, timeout):
+        calls.append(request)
+        if failure == "quota":
+            body = io.BytesIO(b'{"error":{"code":"insufficient_quota","message":"private provider detail"}}')
+            raise HTTPError(request.full_url, 429, "quota", {}, body)
+        if failure == "timeout":
+            raise TimeoutError
+        reason = "length" if failure == "truncated" else "stop"
+        return io.BytesIO(json.dumps({"choices": [{
+            "finish_reason": reason, "message": {"content": "{broken"},
+        }]}).encode())
+
+    monkeypatch.setattr(api, "urlopen", response)
+    result = api.answers(api.AnswerRequest(search_id=key))
+    assert result["failure_reason"] == expected
+    assert result["coverage_status"] == "unverified"
+    assert result["generative_calls"] == len(calls) == 1
+    assert result["citations"] == []
+    assert "private provider detail" not in result["status_message"]

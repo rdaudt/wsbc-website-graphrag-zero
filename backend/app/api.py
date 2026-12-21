@@ -184,7 +184,7 @@ def validate_answer(payload, evidence):
     coverage = payload.get("coverage_status")
     if not isinstance(answer, str) or not isinstance(declared, list):
         raise ValueError("Malformed answer")
-    if coverage not in {"sufficient", "partial", "insufficient"}:
+    if not isinstance(coverage, str) or coverage not in {"sufficient", "partial", "insufficient"}:
         raise ValueError("Invalid coverage status")
     inline = set(re.findall(r"\[(S\d+)\]", answer))
     if (any(not isinstance(handle, str) for handle in declared)

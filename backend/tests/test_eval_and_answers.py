@@ -23,6 +23,15 @@ def test_answer_citations_must_match_server_supplied_handles():
         validate_answer(valid | {"answer": "Evidence [S2]"}, evidence)
 
 
+@pytest.mark.parametrize("coverage", [["sufficient"], {"status": "sufficient"}])
+def test_answer_rejects_non_string_coverage_status(coverage):
+    evidence = {"S1": {"id": "p1", "url": "https://www.worksafebc.com/en/example", "anchor": "scope"}}
+    payload = {"answer": "Evidence [S1]", "citations": ["S1"], "coverage_status": coverage}
+
+    with pytest.raises(ValueError, match="Invalid coverage status"):
+        validate_answer(payload, evidence)
+
+
 def test_requested_answer_uses_one_transport_and_rejects_unknown_ids(monkeypatch):
     import io
     import json

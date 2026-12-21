@@ -1,0 +1,167 @@
+[
+  [
+    "Fall protection",
+    "What resource discusses falls from heights, even at relatively low elevations?",
+    "Health & safety assistance",
+    "Where can I find the fall protection overview and its linked health and safety assistance page?",
+    [
+      "Ladders",
+      "Construction"
+    ],
+    "What HTML starting points cover elevated work and construction safety?"
+  ],
+  [
+    "Confined spaces",
+    "Where can I find an explanation of why workers can lose consciousness or asphyxiate in enclosed work areas?",
+    "Managing confined space hazards",
+    "Where can I find the confined spaces overview and its linked hazard management guidance?",
+    [
+      "Personal protective equipment",
+      "Manufacturing"
+    ],
+    "Which resources introduce confined space hazards, protective equipment, and manufacturing safety?"
+  ],
+  [
+    "Asbestos",
+    "Which overview describes why older buildings may contain a dangerous fibre?",
+    "Asbestos training, certification & licensing",
+    "Where can I find the asbestos overview and the linked training and certification information?",
+    [
+      "Silica",
+      "Lead"
+    ],
+    "Which HTML pages introduce exposure hazards associated with older materials and construction dust?"
+  ],
+  [
+    "Silica",
+    "Which page discusses harmful dust from cutting or breaking materials?",
+    "Respiratory protection",
+    "Where can I find the silica overview and the linked respiratory protection page?",
+    [
+      "Asbestos",
+      "Personal protective equipment"
+    ],
+    "Where can I start learning about airborne material hazards and workplace protection equipment?"
+  ],
+  [
+    "Noise",
+    "Where can I find a workplace overview that discusses permanent damage from too much sound?",
+    "Annual hearing testing",
+    "Where can I find the noise overview and the linked annual hearing testing information?",
+    [
+      "Personal protective equipment",
+      "Manufacturing"
+    ],
+    "Which resources cover occupational noise, protective equipment, and manufacturing workplaces?"
+  ],
+  [
+    "Heat stress",
+    "Where is the overview that explains what happens when the body heats up faster than it cools down?",
+    "Health and safety associations",
+    "Where can I find heat stress information and its linked health and safety associations page?",
+    [
+      "Cold stress",
+      "Forestry"
+    ],
+    "Which pages introduce extreme temperature hazards and resources for forestry workplaces?"
+  ],
+  [
+    "Cold stress",
+    "What resource discusses cold or wet work environments and the risk of hypothermia?",
+    "Controlling risks",
+    "Where can I find cold stress information and its linked controlling risks page?",
+    [
+      "Heat stress",
+      "Construction"
+    ],
+    "Where can I browse hot- and cold-weather hazards alongside construction safety resources?"
+  ],
+  [
+    "Personal protective equipment",
+    "Which resource explains protective equipment as a last line of defence?",
+    "Hearing protection",
+    "Where can I find the protective equipment overview and the linked hearing protection resource?",
+    [
+      "Fall protection",
+      "Noise"
+    ],
+    "What resources introduce personal protective equipment, working at heights, and occupational noise?"
+  ],
+  [
+    "Ergonomics",
+    "Which page discusses fitting conditions and job demands to a worker's capabilities?",
+    "Managing risk",
+    "Where can I find the ergonomics overview and its link to managing risk?",
+    [
+      "Manufacturing",
+      "Construction"
+    ],
+    "What are starting points for ergonomics and workplace safety in manufacturing and construction?"
+  ],
+  [
+    "Violence",
+    "What page introduces the potential for aggression when workers interact directly with non-workers?",
+    "Forms & Resources",
+    "Where can I find the violence overview and its linked forms and resources page?",
+    [
+      "Ergonomics",
+      "Personal protective equipment"
+    ],
+    "Which HTML overview pages introduce interpersonal risk, job design, and protective equipment?"
+  ],
+  [
+    "Lead",
+    "Where is the overview about a toxic material found in renovation and recycling work?",
+    "Paints & coatings",
+    "Where can I find the lead overview and its linked paints and coatings resource?",
+    [
+      "Asbestos",
+      "Construction"
+    ],
+    "Where can I browse renovation-related hazard information and construction safety resources?"
+  ],
+  [
+    "Ladders",
+    "Where can I find a resource about choosing and setting up equipment used to climb to a work area?",
+    "Types",
+    "Where can I find ladder safety and the linked description of ladder types?",
+    [
+      "Fall protection",
+      "Construction"
+    ],
+    "Which pages help me start exploring construction work at heights and ladder use?"
+  ],
+  [
+    "Construction",
+    "Which industry overview covers residential building, demolition and road work?",
+    "Residential construction",
+    "Where can I find the construction industry overview and its linked residential construction page?",
+    [
+      "Fall protection",
+      "Silica"
+    ],
+    "Which pages introduce construction safety, working at heights, and silica exposure?"
+  ],
+  [
+    "Forestry",
+    "Which industry overview points to log transportation and tree planting information?",
+    "Log transportation",
+    "Where can I find forestry safety and the linked log transportation page?",
+    [
+      "Cold stress",
+      "Noise"
+    ],
+    "Where can I start browsing forestry resources, cold exposure, and workplace noise?"
+  ],
+  [
+    "Manufacturing",
+    "What industry overview organizes safety resources for production workplaces?",
+    "Metal fabricating",
+    "Where can I find manufacturing safety and its linked metal fabricating page?",
+    [
+      "Noise",
+      "Ergonomics"
+    ],
+    "What HTML overviews cover production safety, occupational noise, and workstation design?"
+  ]
+]

@@ -1,0 +1,78 @@
+# WorkSafeBC GraphRAG Zero Search
+
+Experimental offline search over supplied WorkSafeBC HTML. This is an independent research prototype. Coverage excludes PDFs, PDF wrappers and utility pages.
+
+## Windows setup
+
+Run from the repository root in PowerShell.
+
+```powershell
+rtk proxy py -3.12 -m venv .venv
+rtk proxy .venv/Scripts/python.exe -m pip install -r requirements-dev.txt
+rtk proxy .venv/Scripts/python.exe -m pip install --no-build-isolation --no-deps -e .
+rtk proxy .venv/Scripts/python.exe -m pytest
+```
+
+Place the supplied HTML under `data/raw` with its URL mapping in `data/crawl_index.jsonl`.
+
+```powershell
+rtk proxy .venv/Scripts/python.exe -m app.cli audit --details
+rtk proxy .venv/Scripts/python.exe -m app.cli build
+rtk proxy .venv/Scripts/python.exe -m app.cli search --query "fall protection" --limit 5
+```
+
+The audit compares prior exclusions with fresh HTML classification. Pages flagged as wrappers by the previous crawl that the current parser would include are held for review.
+
+The first build command publishes a lexical SQLite index with exact title and section matching and FTS5 BM25. It requires no model or API credential. The shared evidence budget is measured in words. The embedding adapter separately windows long model inputs using the model tokenizer.
+
+## Local embedding and graph setup
+
+Install the pinned full environment after creating the virtual environment.
+
+```powershell
+rtk proxy .venv/Scripts/python.exe -m pip install -r requirements-full.txt
+rtk proxy .venv/Scripts/python.exe -B -m app.cli setup-model
+rtk proxy .venv/Scripts/python.exe -B -m app.cli build-dense
+rtk proxy .venv/Scripts/python.exe -B -m app.cli build-graph
+rtk proxy .venv/Scripts/python.exe -B -m app.cli search --mode zero_structure --query "fall protection"
+```
+
+Model setup downloads pinned BGE weights. The build and query commands load local weights. Passage embeddings are cached at `data/cache/embeddings.sqlite`. Dense and graph artifacts are stored in `data/snapshots/dense/<lexical-database-digest>/`. A cancelled dense build can reuse committed cached batches. The reference deployment uses CPU inference. No search path calls a generative model.
+
+## Files used for retrieval
+
+| Local file or directory | Role |
+|---|---|
+| `data/crawl_index.jsonl` and `data/raw/` | Build inputs. The manifest maps original URLs to downloaded HTML. Live search reads the published index. |
+| `data/snapshots/lexical.sqlite` | Runtime store for every mode. It holds passage text, source URLs, section anchors and offsets, observed HTML links, and the FTS5 keyword index. |
+| `data/snapshots/dense/<database-digest>/passages.faiss`, `vector_ids.jsonl`, and `model.json` | Semantic and hybrid search use the FAISS index, its passage ID map, and the model fingerprint. The graph-guided modes use these as well. |
+| `vectors.npy`, `topics.json`, and `topic_vectors.npy` in the same snapshot directory | The topic-guided modes read passage vectors, topic memberships, and topic centroids to select and diversify results. |
+| `semantic_edges.jsonl` and `structural_edges.jsonl` in the same snapshot directory | Graph artifacts for diagnostics and research. The semantic-neighbor ablation also reads semantic edges. Link-guided search resolves observed HTML links and section references from SQLite. |
+| `data/cache/embeddings.sqlite` | Build and refresh cache for passage embeddings. |
+| Local Hugging Face model cache | Pinned BGE weights used to embed passages at build time and queries in dense modes. Set up once with `app.cli setup-model`. |
+
+Git tracks the application, documentation, dependency locks, and small synthetic test fixtures. The `.venv/` and `data/` trees, frontend dependencies, and frontend build output are ignored. A clone can run the synthetic fixture after setup. Rebuilding the full corpus index requires the separately supplied HTML and manifest.
+
+## Browser interface
+
+From `frontend/`, run `rtk npm.cmd ci` then `rtk npm.cmd run build`. From the repository root, run `rtk proxy .venv/Scripts/python.exe -m uvicorn app.api:app --host 127.0.0.1 --port 8000`. Open `http://127.0.0.1:8000`. Choose Keyword if only the lexical index is available. The answer action is disabled unless both `OPENAI_API_KEY` and `WSBC_ANSWER_MODEL` are set. Enabling answers permits a single provider request containing the selected HTML excerpts per explicit action.
+
+## Evaluation
+
+Provide a JSONL file following the design schema and run:
+
+```powershell
+rtk proxy .venv/Scripts/python.exe -B -m app.cli eval --questions data/eval/questions.jsonl
+```
+
+The runner rejects stale passage IDs and exports CSV, JSON and Markdown. Useful comparisons require independent gold evidence review. The initial source-link expansion uses document-level observed hyperlinks and verified target anchors. It keeps inferred similarity edges separate. Text references to a specific OHS Regulation section resolve only when the stored identifier has a unique target within that regulation family.
+
+The provisional dataset can be regenerated with `rtk proxy .venv/Scripts/python.exe -B backend/eval/prepare_questions.py`. It contains 60 in-scope and three out-of-scope queries. The mappings identify candidate evidence and require reviewer confirmation before interpreting the scores as a final comparison.
+
+Use `app.cli refresh` with the same interpreter to build and validate replacement artifacts in staging, then publish the new database. Retained full snapshots can be restored with `app.cli rollback --snapshot SNAPSHOT_ID`.
+
+## End-to-end fixture
+
+With the full dependencies and local model installed, run `rtk proxy .venv/Scripts/python.exe -B backend/eval/run_fixture.py`. This builds three included HTML pages and one excluded wrapper, runs all five retrieval modes, and writes reports under `data/smoke/evaluation`.
+
+See [implementation notes](docs/WorkSafeBC_GraphRAG_Zero_Implementation_Notes.md) for measured corpus results and open quality checks.

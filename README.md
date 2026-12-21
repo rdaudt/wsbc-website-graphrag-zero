@@ -39,6 +39,19 @@ rtk proxy .venv/Scripts/python.exe -B -m app.cli search --mode zero_structure --
 
 Model setup downloads pinned BGE weights. The build and query commands load local weights. Passage embeddings are cached at `data/cache/embeddings.sqlite`. Dense and graph artifacts are stored in `data/snapshots/dense/<lexical-database-digest>/`. A cancelled dense build can reuse committed cached batches. The reference deployment uses CPU inference. No search path calls a generative model.
 
+## Acquire a fresh corpus
+
+Crawling is an explicit setup step. Open PowerShell in the project root after creating the Python environment. Set `WSBC_CRAWL_CONTACT` to your crawler contact email before running:
+
+```powershell
+rtk proxy .venv/Scripts/python.exe -B -m app.crawl --output data/fresh-crawl --limit 50
+rtk proxy .venv/Scripts/python.exe -B -m app.crawl --output data/fresh-crawl --limit 2000 --resume
+rtk proxy .venv/Scripts/python.exe -B -m app.cli audit --root data/fresh-crawl --html-root data/fresh-crawl/raw --manifest data/fresh-crawl/crawl_index.jsonl
+rtk proxy .venv/Scripts/python.exe -B -m app.cli refresh --root data/fresh-crawl --html-root data/fresh-crawl/raw --manifest data/fresh-crawl/crawl_index.jsonl
+```
+
+The second crawl command allows up to 2,000 additional pages. Use a different empty directory for a new crawl. The crawler obeys robots rules, throttles requests and follows scoped HTTPS HTML URLs under `/en/`. It skips the separate legacy `/resources/` pass. Substantive HTML pages under `/en/resources/` remain eligible after the offline audit. Install the full dependencies and run `setup-model` before `refresh`. Run fixture tests without network access.
+
 ## Files used for retrieval
 
 | Local file or directory | Role |

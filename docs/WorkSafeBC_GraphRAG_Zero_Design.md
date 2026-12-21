@@ -1,6 +1,6 @@
 # WorkSafeBC GraphRAG Zero Search — Technical Design Document
 
-**Version:** 1.2 · **Status:** Approved design with current implementation and verification\
+**Version:** 1.3 · **Status:** Approved design with current implementation and verification\
 **Companion:** `WorkSafeBC_GraphRAG_Zero_PRD.md`\
 **Audience:** AI coding agents and engineers implementing the POC
 
@@ -8,7 +8,7 @@
 
 Implement a working, modular, single-machine web search prototype over an existing offline collection of downloaded WorkSafeBC HTML content pages. The main experiment is an approximation of GraphRAG Zero: derive a graph and hierarchical communities from passage embeddings, use that structure to retrieve relevant and representative evidence, and deliver search results and optional source-grounded AI answers. Extend the semantic graph with deterministic relationships from original HTML.
 
-Do not implement other Microsoft GraphRAG variants, LLM-based corpus extraction, claim/entity graphs or precomputed LLM summaries. Do not index PDFs, PDF wrapper pages, or linked outside content. Do not crawl the web to fill gaps. GraphRAG Zero-inspired means the research principles described by Microsoft, not a claim to reproduce proprietary algorithms.
+Do not implement other Microsoft GraphRAG variants, LLM-based corpus extraction, claim/entity graphs or precomputed LLM summaries. Do not index PDFs, PDF wrapper pages, or linked outside content. Indexing and retrieval do not crawl the web to fill gaps. A separately invoked crawler can create a new offline input snapshot. GraphRAG Zero-inspired means the research principles described by Microsoft, not a claim to reproduce proprietary algorithms.
 
 Generation is an optional, separately metered answer step. Ingestion, graph construction, labeling, keyword/vector search, topic selection, reranking and graph traversal must work with zero generative calls and no LLM API key.
 
@@ -97,6 +97,10 @@ README.md
 Keep source files, caches and user credentials out of git. Generated snapshots can be deleted/rebuilt from the input manifest and config.
 
 ## 3. Corpus contract and ingestion
+
+### Optional acquisition step
+
+`app.crawl` uses the standard HTTP client and lxml with sitemap and seed discovery, a one-second minimum request delay, robots checks, and a persisted SQLite frontier. It checks scope before redirects, admits `/en/` pages, and skips the separate legacy `/resources/` pass. Scope-eligible pages under `/en/resources/` may enter the raw snapshot and are subject to the same offline wrapper audit. The command requires a contact email and a positive per-run page limit. A resume uses the same named output directory. Crawling makes zero model calls. See the [README](../README.md) for commands.
 
 ### 3.1 Manifest
 

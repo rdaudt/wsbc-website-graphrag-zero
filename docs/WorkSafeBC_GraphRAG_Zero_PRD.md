@@ -1,6 +1,6 @@
 # WorkSafeBC GraphRAG Zero Search — Product Requirements Document (PRD)
 
-**Version:** 1.1 · **Status:** POC requirements and verification baseline\
+**Version:** 1.2 · **Status:** POC requirements and verification baseline\
 **Companion document:** `WorkSafeBC_GraphRAG_Zero_Design.md`\
 **Audience:** AI coding agents, software engineers, product/research stakeholders
 
@@ -40,7 +40,7 @@ The high upfront cost of traditional LM-based knowledge extraction is the motiva
 
 ### In scope
 
-- WorkSafeBC HTML content pages already downloaded by the project owner.
+- WorkSafeBC HTML content pages from the supplied snapshot or an explicitly requested bounded crawl of HTTPS URLs under `www.worksafebc.com/en/`. Crawling observes robots rules, is throttled, and outputs a versioned offline input directory.
 - Original page URLs, document titles, cleaned body text, headings, subsections, lists, tables where parseable, anchors, breadcrumbs and retained metadata.
 - Links between included pages and explicit cross-references that resolve unambiguously to included sections.
 - Corpus-derived embeddings, semantic passage graphs, topic/community hierarchies, topic representative vectors and structural website graphs.
@@ -49,7 +49,7 @@ The high upfront cost of traditional LM-based knowledge extraction is the motiva
 ### Out of scope
 
 - PDFs and ASP/ASPX (or other HTML) pages whose purpose is to wrap, embed, redirect to or display a PDF rather than supply substantive HTML content.
-- Fetching or parsing PDF content, OCR, live crawling, discovering/downloading missing pages or indexing linked third-party content.
+- Fetching or parsing PDF content, OCR, the separate legacy `/resources/` pass, crawling during indexing or retrieval, and indexing linked third-party content.
 - Traditional LLM-based entity/relationship/claim extraction, LLM-generated community reports, proactive corpus summarization, and other Microsoft GraphRAG variants.
 - Runtime LLM query planning, query expansion, relevance judging or reranking in the default retrieval path. Answer generation is a separate, explicitly requested operation.
 - Full production compliance system, authoritative legal advice, definitive determination of obligations, or guarantee of complete WorkSafeBC coverage.
@@ -58,6 +58,8 @@ The high upfront cost of traditional LM-based knowledge extraction is the motiva
 Treat the corpus as a versioned HTML snapshot. Preserve links to an excluded PDF or wrapper as non-indexed reference metadata if available; never ingest its content or cite it as retrieved evidence. A useful HTML content page may link to a PDF without becoming excluded. Classify by content and source manifest, not simply a file extension. Do not silently fetch anything missing.
 
 **Supplied input.** The snapshot is defined by the 2,003 entries in `data/crawl_index.jsonl` and their corresponding files in `data/raw`. Future snapshots require verified URL-to-file mappings. The corpus HTML supplies the evidence. Prior exclusion records may inform the audit, and ontology-derived exports are outside scope.
+
+A fresh workstation can acquire a corpus through the standalone crawler. It writes raw HTML, a URL-to-file manifest and local resume state. The crawl requires a contact email and an explicit page limit. The offline audit remains responsible for excluding wrappers and non-content pages.
 
 ## 4. Target users and scenarios
 
@@ -182,7 +184,7 @@ Recommended benchmark workflow: hold corpus, test questions, embedding version a
 6. Benchmark produces reproducible comparison reports and shows whether exact lookup precision is preserved and broad evidence coverage improves. Improvement is a hypothesis, not a promised result.
 7. Search operates within configurable candidate, traversal and final context limits. Suggested initial warm retrieval target: p95 under 2 seconds on a declared reference corpus/hardware; report actual performance rather than claim production SLA.
 8. The application abstains or identifies missing evidence on unsupported questions; invalid citation IDs never display as verified sources.
-9. A scope notice identifies the corpus as HTML-only and independent; no PDF download/OCR/crawl occurs in the POC.
+9. A scope notice identifies the corpus as HTML-only and independent. The acquisition command skips PDF targets, never submits PDF download forms, and performs no OCR. All indexing and retrieval operate on local HTML snapshots.
 
 ## 9. Delivery milestones
 

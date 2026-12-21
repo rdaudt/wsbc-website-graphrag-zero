@@ -89,3 +89,22 @@ Use `app.cli refresh` with the same interpreter to build and validate replacemen
 With the full dependencies and local model installed, run `rtk proxy .venv/Scripts/python.exe -B backend/eval/run_fixture.py`. This builds three included HTML pages and one excluded wrapper, runs all five retrieval modes, and writes reports under `data/smoke/evaluation`.
 
 See [implementation notes](docs/WorkSafeBC_GraphRAG_Zero_Implementation_Notes.md) for measured corpus results and open quality checks.
+
+## Backend run manifests
+
+Use the tracked release pipeline to record an end-to-end backend run. It reads a supplied HTML snapshot. The separate crawler records acquisition and resume attempts and links a newly crawled input directory to its manifest automatically.
+
+```powershell
+rtk proxy .venv/Scripts/python.exe -B -m app.cli run
+rtk proxy .venv/Scripts/python.exe -B -m app.cli run --questions data/eval/questions.jsonl --publish
+rtk proxy .venv/Scripts/python.exe -B -m app.cli runs show RUN_ID
+rtk proxy .venv/Scripts/python.exe -B -m app.cli runs verify RUN_ID
+rtk proxy .venv/Scripts/python.exe -B -m app.cli runs export RUN_ID --output data/audit/RUN_ID.json
+rtk proxy .venv/Scripts/python.exe -B -m app.cli release-rollback RELEASE_ID
+```
+
+The first command builds and verifies a candidate while the active release stays in place. The second also evaluates and publishes. Use `--manifest`, `--root`, and `--html-root` for a different crawl directory. Use `--snapshots`, `--runs`, and `--cache` for an isolated test. Set up the local embedding model beforehand. Existing standalone commands still support the legacy artifacts; use `run --publish` and `release-rollback` for tracked releases.
+
+Find the run summary, journal, input copies, per-source audit decisions, and optional benchmark reports under `data/runs/<run_id>/`. For a linked crawl, each captured file is checked against its acquisition checksum. A known mismatch blocks publication. Historical sources with no unambiguous receipt are marked unverified in the lineage. Search and comparison responses expose the release and build-run IDs. For a passage, look up its source URL and document ID in that run's `corpus.jsonl`. The record references the frozen bytes; its section and offsets refer to normalized text stored in the release's SQLite database. Each release under `data/snapshots/releases/` has one inventory for the SQLite, vector, and graph files. The active pointer changes only after validation. For older indexes the API reports legacy lineage.
+
+If an interrupted run still shows as running after its writer exits, use `app.cli runs recover RUN_ID` to preserve a torn journal tail and record the interruption. The verifier returns an error for mismatched bytes or missing artifacts, including artifacts from a rollback target. Keep the frozen inputs, code revision, pinned model files, manifests, and releases to reproduce a build. Export the finalized audit records and retain their digests in separately controlled storage for an independent integrity check. Query and answer text and credentials are omitted from default audit records.

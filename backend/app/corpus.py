@@ -44,8 +44,9 @@ def classify(tree, main, url, words):
     return "included" if words else "no_main_text"
 
 
-def extract(path, url):
-    raw = path.read_bytes()
+def extract(path, url, raw=None):
+    if raw is None:
+        raw = path.read_bytes()
     if raw.lstrip().startswith(b"%PDF-"):
         return "pdf", None
     try:
@@ -126,7 +127,7 @@ def extract(path, url):
     }
 
 
-def audit(manifest, root, html_root):
+def audit(manifest, root, html_root, capture_raw=None):
     root, html_root = root.resolve(), html_root.resolve()
     seen_urls, seen_paths = set(), set()
     with manifest.open(encoding="utf-8-sig") as stream:
@@ -140,6 +141,12 @@ def audit(manifest, root, html_root):
             parsed = urlsplit(url or "")
             path = (root / local).resolve() if local else None
             mime = row.get("content_type", "").lower()
+            raw = None
+            if (capture_raw and path and not Path(local).is_absolute()
+                    and path.is_relative_to(html_root) and path.is_file()):
+                raw = path.read_bytes()
+                record.update(capture_raw(path, raw))
+                record.update(http_status=row.get("status"), content_type=row.get("content_type"))
             if parsed.scheme != "https" or parsed.netloc != HOST or parsed.fragment:
                 reason = "invalid_url"
             elif not path or Path(local).is_absolute() or not path.is_relative_to(html_root):
@@ -158,11 +165,14 @@ def audit(manifest, root, html_root):
                 elif mime and not mime.startswith("text/html"):
                     reason = "unsupported_mime"
                 else:
-                    reason, page = extract(path, url)
+                    reason, page = extract(path, url, raw)
                     if page is not None:
                         record["page"] = page
             record["reason"] = reason
             yield record
     for path in sorted(html_root.rglob("*.html")):
         if path.resolve() not in seen_paths and path.is_relative_to(root):
-            yield {"url": None, "file": path.relative_to(root).as_posix(), "reason": "unlisted"}
+            record = {"url": None, "file": path.relative_to(root).as_posix(), "reason": "unlisted"}
+            if capture_raw and path.resolve().is_relative_to(html_root):
+                record.update(capture_raw(path, path.read_bytes()))
+            yield record

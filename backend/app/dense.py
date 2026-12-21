@@ -30,6 +30,15 @@ class LocalEmbeddings:
         )
         self.dimension = self.model.get_sentence_embedding_dimension()
 
+    def audit_model_files(self):
+        from huggingface_hub import snapshot_download
+
+        from .run_manifest import file_info
+
+        root = Path(snapshot_download(MODEL, revision=REVISION, local_files_only=True))
+        return [{"path": path.relative_to(root).as_posix(), **file_info(path)}
+                for path in sorted(root.rglob("*")) if path.is_file()]
+
     def cache_fingerprint(self, text):
         size = len(self.model.tokenizer(text, truncation=False, verbose=False)["input_ids"])
         return self.fingerprint if size > self.model.max_seq_length else self.base_fingerprint

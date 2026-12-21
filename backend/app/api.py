@@ -5,6 +5,7 @@ import sqlite3
 import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager, closing
+from contextvars import ContextVar
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
@@ -18,6 +19,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .index import search
+from .releases import active_release
+from .run_manifest import atomic_json, now
 
 
 class NoAnswerRedirects(HTTPRedirectHandler):
@@ -35,13 +38,19 @@ SCOPE = "Experimental offline WorkSafeBC HTML search. PDFs and wrappers are excl
 evidence_cache = OrderedDict()
 evidence_lock = Lock()
 inference_lock = Lock()
+bound_release = ContextVar("bound_release", default=None)
+
+
+def current_release():
+    return bound_release.get() or active_release(DATABASE.parent, DATABASE, DENSE)
 
 
 @asynccontextmanager
 async def lifespan(_):
-    if DATABASE.exists():
-        snapshot = sha256(DATABASE.read_bytes()).hexdigest()
-        if (DENSE / snapshot / "model.json").is_file():
+    selected = current_release()
+    if selected.database.exists():
+        snapshot = sha256(selected.database.read_bytes()).hexdigest()
+        if (selected.vectors / snapshot / "model.json").is_file():
             try:
                 embeddings()
             except OSError:
@@ -50,6 +59,18 @@ async def lifespan(_):
 
 
 app = FastAPI(title="WorkSafeBC GraphRAG Zero", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def pin_release(request, call_next):
+    if not request.url.path.startswith("/api/"):
+        return await call_next(request)
+    token = bound_release.set(current_release())
+    try:
+        response = await call_next(request)
+        return response
+    finally:
+        bound_release.reset(token)
 
 
 class SearchRequest(BaseModel):
@@ -66,9 +87,9 @@ class AnswerRequest(BaseModel):
 
 
 def connect():
-    if not DATABASE.exists():
+    if not current_release().database.exists():
         raise HTTPException(503, "Build the offline index first")
-    return sqlite3.connect(DATABASE.resolve().as_uri() + "?mode=ro", uri=True)
+    return sqlite3.connect(current_release().database.resolve().as_uri() + "?mode=ro", uri=True)
 
 
 @lru_cache(maxsize=1)
@@ -80,22 +101,23 @@ def embeddings():
 
 @app.get("/api/v1/health")
 def health():
-    return {"ready": DATABASE.exists(), "scope": SCOPE}
+    return {"ready": current_release().database.exists(), "scope": SCOPE}
 
 
 @app.get("/api/v1/index/status")
 def status():
     with closing(connect()) as db:
-        snapshot = sha256(DATABASE.read_bytes()).hexdigest()
+        snapshot = sha256(current_release().database.read_bytes()).hexdigest()
         counts = dict(db.execute("SELECT reason, count(*) FROM audit GROUP BY reason"))
         passages = db.execute("SELECT count(*) FROM passages").fetchone()[0]
         documents = db.execute("SELECT count(*) FROM documents").fetchone()[0]
         groups = dict(db.execute("SELECT kind, count(*) FROM documents GROUP BY kind"))
-    dense = DENSE / snapshot
+    dense = current_release().vectors / snapshot
     topics = dense / "topics.json"
     return {"snapshot_id": snapshot, "counts": counts, "passages": passages,
             "documents": documents, "document_types": groups, "dense": (dense / "model.json").exists(),
-            "semantic": json.loads(topics.read_text(encoding="utf-8"))["semantic"] if topics.exists() else None}
+            "semantic": json.loads(topics.read_text(encoding="utf-8"))["semantic"] if topics.exists() else None,
+            **current_release().provenance()}
 
 
 def cache_search(query, hits):
@@ -103,7 +125,7 @@ def cache_search(query, hits):
     with evidence_lock:
         while len(evidence_cache) >= 64:
             evidence_cache.popitem(last=False)
-        evidence_cache[key] = (time.monotonic(), query, hits)
+        evidence_cache[key] = (time.monotonic(), query, hits, current_release().provenance())
     return key
 
 
@@ -113,7 +135,7 @@ def retrieve(request: SearchRequest):
     normalized_query = request.query.casefold()
     if re.search(r"\b(?:full|complete|entire|verbatim)\s+(?:text|contents?|document)\b", normalized_query) and re.search(r"\bpdf\b", normalized_query):
         key = cache_search(request.query, [])
-        return {"search_id": key, "mode": request.mode, "results": [], "scope": SCOPE,
+        return {"search_id": key, "request_id": key, **current_release().provenance(), "mode": request.mode, "results": [], "scope": SCOPE,
                 "warnings": ["The contents of PDFs are outside the offline HTML collection."],
                 "trace": {"generative_calls": 0, "retrieval_ms": (time.perf_counter()-start)*1e3}}
     with closing(connect()) as db:
@@ -128,7 +150,7 @@ def retrieve(request: SearchRequest):
             """, (request.language,))}
             eligible = members if eligible is None else eligible & members
         if request.topic_id:
-            file = DENSE / sha256(DATABASE.read_bytes()).hexdigest() / "topics.json"
+            file = current_release().vectors / sha256(current_release().database.read_bytes()).hexdigest() / "topics.json"
             if not file.is_file():
                 raise HTTPException(503, "Build the topic graph first")
             groups = json.loads(file.read_text(encoding="utf-8"))["topics"]
@@ -144,12 +166,12 @@ def retrieve(request: SearchRequest):
 
             try:
                 with inference_lock:
-                    hits = dense_search(DATABASE, db, DENSE, embeddings(),
+                    hits = dense_search(current_release().database, db, current_release().vectors, embeddings(),
                                         request.query, request.mode, request.limit, eligible=eligible)
             except (FileNotFoundError, OSError) as error:
                 raise HTTPException(503, "Build dense and graph artifacts for this snapshot") from error
     key = cache_search(request.query, hits)
-    return {"search_id": key, "mode": request.mode, "results": hits, "scope": SCOPE,
+    return {"search_id": key, "request_id": key, **current_release().provenance(), "mode": request.mode, "results": hits, "scope": SCOPE,
             "trace": {"generative_calls": 0, "retrieval_ms": (time.perf_counter() - start) * 1e3}}
 
 
@@ -180,12 +202,28 @@ def answers(request: AnswerRequest):
         cached = evidence_cache.get(request.search_id)
     if not cached or time.monotonic() - cached[0] > 600:
         raise HTTPException(404, "Search evidence expired. Run the search again.")
-    _, query, hits = cached
+    _, query, hits, *stored = cached
+    provenance = stored[0] if stored else {"lineage_status": "legacy"}
+    def report(payload):
+        if provenance.get("release_id"):
+            directory = DATABASE.parent.parent / "audit" / "answers"
+            directory.mkdir(parents=True, exist_ok=True)
+            audit_id = uuid4().hex
+            atomic_json(directory / f"{audit_id}.json", {
+                "schema_version": 1, "audit_event_id": audit_id, "at": now(),
+                "search_id": request.search_id, **provenance,
+                "coverage_status": payload["coverage_status"],
+                "generative_calls": payload["generative_calls"],
+                "verified_passage_ids": [row["passage_id"] for row in payload["citations"]],
+            })
+            payload["audit_event_id"] = audit_id
+        return payload | provenance
+
     if not hits:
-        return {"coverage_status": "insufficient", "citations": [], "generative_calls": 0, "scope": SCOPE}
+        return report({"coverage_status": "insufficient", "citations": [], "generative_calls": 0, "scope": SCOPE})
     key, model = os.getenv("OPENAI_API_KEY"), os.getenv("WSBC_ANSWER_MODEL")
     if not key or not model:
-        return {"coverage_status": "disabled", "citations": [], "generative_calls": 0, "scope": SCOPE}
+        return report({"coverage_status": "disabled", "citations": [], "generative_calls": 0, "scope": SCOPE})
     evidence = {f"S{i}": row for i, row in enumerate(hits[:8], 1)}
     request_body = {"model": model, "max_completion_tokens": 700,
                     "response_format": {"type": "json_object"},
@@ -208,8 +246,8 @@ def answers(request: AnswerRequest):
             content = json.load(response)["choices"][0]["message"]["content"]
         result = validate_answer(json.loads(content), evidence)
     except (OSError, KeyError, IndexError, ValueError, TypeError):
-        return {"coverage_status": "unverified", "citations": [], "generative_calls": 1, "scope": SCOPE}
-    return result | {"generative_calls": 1, "scope": SCOPE}
+        return report({"coverage_status": "unverified", "citations": [], "generative_calls": 1, "scope": SCOPE})
+    return report(result | {"generative_calls": 1, "scope": SCOPE})
 
 
 @app.get("/api/v1/filters")
@@ -243,9 +281,9 @@ def document_sections(document_id: str, offset: int = 0, limit: int = 30):
 
 @app.get("/api/v1/topics")
 def topics(parent_id: str | None = None):
-    if not DATABASE.exists():
+    if not current_release().database.exists():
         raise HTTPException(503, "Build the offline index first")
-    file = DENSE / sha256(DATABASE.read_bytes()).hexdigest() / "topics.json"
+    file = current_release().vectors / sha256(current_release().database.read_bytes()).hexdigest() / "topics.json"
     if not file.is_file():
         raise HTTPException(503, "Build the topic graph first")
     all_topics = json.loads(file.read_text(encoding="utf-8"))["topics"]
@@ -257,7 +295,7 @@ def topics(parent_id: str | None = None):
 
 @app.get("/api/v1/topics/{topic_id}/passages")
 def topic_passages(topic_id: str):
-    file = DENSE / sha256(DATABASE.read_bytes()).hexdigest() / "topics.json"
+    file = current_release().vectors / sha256(current_release().database.read_bytes()).hexdigest() / "topics.json"
     if not file.is_file():
         raise HTTPException(503, "Build the topic graph first")
     all_topics = json.loads(file.read_text(encoding="utf-8"))["topics"]
@@ -297,7 +335,7 @@ def neighborhood(node_id: str):
             raise HTTPException(404, "Passage not found")
         paths = explicit_targets(db, [node_id], limit=8)
     edges = [path for items in paths.values() for path in items]
-    file = DENSE / sha256(DATABASE.read_bytes()).hexdigest() / "semantic_edges.jsonl"
+    file = current_release().vectors / sha256(current_release().database.read_bytes()).hexdigest() / "semantic_edges.jsonl"
     if file.is_file():
         with file.open(encoding="utf-8") as stream:
             for line in stream:
@@ -312,8 +350,13 @@ def neighborhood(node_id: str):
 @app.post("/api/v1/experiments/compare")
 def compare(request: SearchRequest):
     modes = ("lexical", "vector", "hybrid", "zero", "zero_structure")
-    return {"results": [retrieve(request.model_copy(update={"mode": mode}))
-                        for mode in modes], "generative_calls": 0}
+    selected = current_release()
+    token = bound_release.set(selected)
+    try:
+        return {"results": [retrieve(request.model_copy(update={"mode": mode}))
+                            for mode in modes], **selected.provenance(), "generative_calls": 0}
+    finally:
+        bound_release.reset(token)
 
 
 FRONTEND = Path("frontend/dist")

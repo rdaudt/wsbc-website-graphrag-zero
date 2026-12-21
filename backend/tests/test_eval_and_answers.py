@@ -44,5 +44,49 @@ def test_requested_answer_uses_one_transport_and_rejects_unknown_ids(monkeypatch
         return io.BytesIO(json.dumps({"choices": [{"message": {"content": generated}}]}).encode())
 
     monkeypatch.setattr(api, "urlopen", fake_response)
-    assert api.answers(api.AnswerRequest(search_id=key))["coverage_status"] == "unverified"
+    result = api.answers(api.AnswerRequest(search_id=key))
+    assert result["coverage_status"] == "unverified"
+    assert result["failure_reason"] == "unverified_citations"
     assert len(calls) == 1
+
+
+
+@pytest.mark.parametrize(("failure", "expected"), [
+    ("quota", "provider_quota"),
+    ("timeout", "provider_transport"),
+    ("truncated", "answer_truncated"),
+    ("bad_json", "invalid_answer_format"),
+])
+def test_answer_failure_explains_why_without_disclosing_provider_body(monkeypatch, failure, expected):
+    import io
+    import json
+    import time
+    from urllib.error import HTTPError
+
+    from app import api
+
+    key = "00000000-0000-0000-0000-000000000001"
+    monkeypatch.setitem(api.evidence_cache, key, (time.monotonic(), "Example", [{"text": "Example"}]))
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture")
+    monkeypatch.setenv("WSBC_ANSWER_MODEL", "fixture")
+    calls = []
+
+    def response(request, timeout):
+        calls.append(request)
+        if failure == "quota":
+            body = io.BytesIO(b'{"error":{"code":"insufficient_quota","message":"private provider detail"}}')
+            raise HTTPError(request.full_url, 429, "quota", {}, body)
+        if failure == "timeout":
+            raise TimeoutError
+        reason = "length" if failure == "truncated" else "stop"
+        return io.BytesIO(json.dumps({"choices": [{
+            "finish_reason": reason, "message": {"content": "{broken"},
+        }]}).encode())
+
+    monkeypatch.setattr(api, "urlopen", response)
+    result = api.answers(api.AnswerRequest(search_id=key))
+    assert result["failure_reason"] == expected
+    assert result["coverage_status"] == "unverified"
+    assert result["generative_calls"] == len(calls) == 1
+    assert result["citations"] == []
+    assert "private provider detail" not in result["status_message"]

@@ -62,7 +62,124 @@ def main():
     command.add_argument("--index", type=Path, default=Path("data/snapshots/lexical.sqlite"))
     command.add_argument("--mode", choices=["lexical", "vector", "hybrid", "zero", "zero_structure", "zero_neighbors"], default="lexical")
     command.add_argument("--limit", type=int, choices=range(1, 51), default=12)
+    pipeline = commands.add_parser("run")
+    pipeline.add_argument("--manifest", type=Path, default=Path("data/crawl_index.jsonl"))
+    pipeline.add_argument("--root", type=Path, default=Path("data"))
+    pipeline.add_argument("--html-root", type=Path, default=Path("data/raw"))
+    pipeline.add_argument("--legacy-exclusions", type=Path)
+    pipeline.add_argument("--cache", type=Path, default=Path("data/cache/embeddings.sqlite"))
+    pipeline.add_argument("--snapshots", type=Path, default=Path("data/snapshots"))
+    pipeline.add_argument("--runs", type=Path, default=Path("data/runs"))
+    pipeline.add_argument("--parent-run")
+    pipeline.add_argument("--questions", type=Path)
+    pipeline.add_argument("--modes", default="lexical,vector,hybrid,zero,zero_structure")
+    pipeline.add_argument("--publish", action="store_true")
+    runs = commands.add_parser("runs")
+    runs.add_argument("--root", type=Path, default=Path("data/runs"))
+    runs.add_argument("--snapshots", type=Path, default=Path("data/snapshots"))
+    runs.add_argument("--output", type=Path)
+    runs.add_argument("action", choices=["show", "verify", "recover", "export"])
+    runs.add_argument("run_id")
+    release = commands.add_parser("release-rollback")
+    release.add_argument("release_id")
+    release.add_argument("--snapshots", type=Path, default=Path("data/snapshots"))
+    release.add_argument("--runs", type=Path, default=Path("data/runs"))
     args = cli.parse_args()
+
+    if args.command == "run":
+        from .pipeline import run_pipeline
+
+        print(json.dumps(run_pipeline(args), indent=2))
+        return
+    if args.command == "runs":
+        from .run_manifest import atomic_json, file_info, load_manifest, read_events, recover_run, verify_run
+
+        if args.action in {"verify", "export"}:
+            result = verify_run(args.root, args.run_id)
+            if result.get("release_id"):
+                from .releases import read_release
+
+                release = read_release(args.snapshots, result["release_id"], verify=True)
+                if release.build_run_id != result["run_id"]:
+                    raise ValueError("Release build-run reference does not match")
+            if result.get("evaluated_release_id"):
+                from .releases import read_release
+
+                evaluated = read_release(args.snapshots, result["evaluated_release_id"], verify=True)
+                if evaluated.build_run_id not in result["parents"]:
+                    raise ValueError("Evaluation release is missing its build-run reference")
+            if args.action == "export":
+                if not args.output:
+                    raise ValueError("Run export requires --output")
+                path, _ = load_manifest(args.root, args.run_id)
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                atomic_json(args.output, {"manifest": result, "events": read_events(path),
+                                          "manifest_fingerprint": file_info(path / "manifest.json")})
+                result = {"export": str(args.output), **file_info(args.output)}
+        elif args.action == "recover":
+            from .releases import pointer
+
+            active = pointer(args.snapshots)
+            if active and active["publication_run_id"] == args.run_id:
+                from .releases import read_release
+
+                read_release(args.snapshots, active["release_id"], verify=True)
+            result = recover_run(args.root, args.run_id, active)
+        else:
+            _, result = load_manifest(args.root, args.run_id)
+        print(json.dumps(result, indent=2))
+        return
+    if args.command == "release-rollback":
+        from .releases import pointer, publish
+        from .run_manifest import RunRecorder
+
+        previous = pointer(args.snapshots)
+        with RunRecorder(args.runs, "rollback") as record:
+            output = publish(args.snapshots, args.release_id, record, previous, "rollback")
+        print(json.dumps(output, indent=2))
+        return
+    active = None
+    if args.command in {"search", "eval"} and (
+        args.index == Path("data/snapshots/lexical.sqlite") and
+        args.vectors == Path("data/snapshots/dense")
+    ):
+        from .releases import active_release
+
+        active = active_release(args.index.parent, args.index, args.vectors)
+        args.index, args.vectors = active.database, active.vectors
+    if args.command == "search":
+        output = execute(args)
+        if active:
+            output.update(active.provenance())
+    elif args.command in {"audit", "build", "build-dense", "build-graph", "refresh", "eval", "rollback"}:
+        from .run_manifest import RunRecorder, file_info
+
+        parents = [active.build_run_id] if active and active.build_run_id else []
+        if args.command == "eval":
+            args.release_id = active.release_id if active else None
+        with RunRecorder(Path("data/runs"), args.command, parents=parents) as record:
+            if active and active.release_id:
+                record.summary["evaluated_release_id"] = active.release_id
+            input_names = ("manifest", "questions", "index")
+            for name in input_names:
+                item = getattr(args, name, None)
+                if item and item.is_file():
+                    record.summary.setdefault("observed_inputs", {})[name] = file_info(item)
+            with record.stage(args.command) as info:
+                output = execute(args)
+                info.update({key: output[key] for key in
+                             ("counts", "snapshot", "rows", "cache_hits", "generative_calls", "questions_digest")
+                             if key in output})
+                if args.command == "eval":
+                    for name in ("report.json", "queries.csv", "report.md"):
+                        record.freeze("evaluation_report", args.output / name, "evaluation/" + name)
+            output["run_id"] = record.id
+    else:
+        output = execute(args)
+    print(json.dumps(output, ensure_ascii=True, indent=2))
+
+
+def execute(args):
     if args.command == "setup-model":
         from .dense import LocalEmbeddings
 
@@ -84,7 +201,8 @@ def main():
     elif args.command == "eval":
         from .evaluation import run
 
-        output = run(args.index, args.vectors, args.questions, args.output, args.modes.split(","))
+        output = run(args.index, args.vectors, args.questions, args.output, args.modes.split(","),
+                     release_id=args.release_id)
     elif args.command == "search":
         with closing(sqlite3.connect(args.index.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
             if args.mode == "lexical":
@@ -129,7 +247,7 @@ def main():
             output = {"counts": dict(counts), "legacy_exclusion_disagreements": dict(disagreements)}
             if args.details:
                 output["records"] = details
-    print(json.dumps(output, ensure_ascii=True, indent=2))
+    return output
 
 
 if __name__ == "__main__":

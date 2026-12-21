@@ -146,7 +146,7 @@ def write_manifest(root, connection):
     temporary.replace(root / "crawl_index.jsonl")
 
 
-def crawl(root, client, *, limit, resume=False):
+def crawl(root, client, *, limit, resume=False, recorder=None):
     state = root / "crawl_state.sqlite"
     if resume != state.exists() or (not resume and root.exists() and any(root.iterdir())):
         raise ValueError("Use a new empty output directory or --resume with its existing crawl state")
@@ -171,9 +171,11 @@ def crawl(root, client, *, limit, resume=False):
                     break
                 url, kind = item
                 record, children = None, []
+                outcome = "unavailable"
                 try:
                     final, status, content_type, raw = client.fetch(url, kind)
                     final = scoped_url(final, kind)
+                    outcome = "non_html_or_empty" if kind == "page" else "sitemap"
                     if final and raw and status == 200 and not raw.lstrip().startswith(b"%PDF-"):
                         children = list(discovery(raw, final, kind))
                         if kind == "page":
@@ -183,15 +185,24 @@ def crawl(root, client, *, limit, resume=False):
                                 pending = target.with_suffix(".tmp")
                                 pending.write_bytes(raw)
                                 pending.replace(target)
+                                outcome = "saved"
                                 record = {"url": final, "file": f"raw/{name}", "status": status,
                                           "content_type": content_type,
                                           "fetched_at": datetime.now(UTC).isoformat()}
                 except HTTPError as error:
                     if error.code in {429, 503}:
                         raise
+                    outcome = f"http_{error.code}"
                     print(f"Skipped HTTP {error.code} {url}", flush=True)
                 except (ValueError, PermissionError, etree.LxmlError) as error:
+                    outcome = type(error).__name__
                     print(f"Skipped {url} ({error})", flush=True)
+                if recorder:
+                    recorder.event("acquisition", outcome, {
+                        "request_url": audit_url(url), "final_url": audit_url(record["url"]) if record else None,
+                        "kind": kind, "discovered": len(children),
+                        "raw_hash": hashlib.sha256(raw).hexdigest() if record else None,
+                    })
                 with connection:
                     if record:
                         connection.execute("INSERT INTO saved VALUES (?,?)", (record["url"], json.dumps(record)))
@@ -203,11 +214,17 @@ def crawl(root, client, *, limit, resume=False):
         return pages
 
 
+def audit_url(value):
+    parsed = urlsplit(value)
+    return parsed._replace(query="", fragment="").geturl()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--limit", type=int, required=True, help="Maximum new HTML pages for this run")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--runs", type=Path, default=Path("data/runs"))
     args = parser.parse_args()
     contact = os.getenv("WSBC_CRAWL_CONTACT", "").strip()
     if (not contact or "@" not in contact or not contact.isascii()
@@ -219,8 +236,30 @@ def main():
         not args.resume and args.output.exists() and any(args.output.iterdir())
     ):
         parser.error("Use a new empty output directory or --resume with its existing crawl state")
+    from .run_manifest import RunRecorder, atomic_json, load_manifest
+
+    marker = args.output / "crawl_lineage.json"
+    prior = json.loads(marker.read_bytes()) if args.resume and marker.is_file() else None
+    parents = [prior["run_id"]] if prior else []
+    for parent in parents:
+        load_manifest(args.runs, parent)
     try:
-        count = crawl(args.output, SiteClient(contact, delay=1), limit=args.limit, resume=args.resume)
+        with RunRecorder(args.runs, "crawl", {
+            "scope": ORIGIN + "/en/", "seeds": list(SEEDS), "sitemap": ORIGIN + "/sitemap.xml",
+            "limit": args.limit, "resume": args.resume, "minimum_delay_seconds": 1,
+        }, parents) as recorder:
+            recorder.summary["crawl_id"] = prior["crawl_id"] if prior else recorder.id
+            try:
+                with recorder.stage("crawl") as detail:
+                    count = crawl(args.output, SiteClient(contact, delay=1), limit=args.limit,
+                                  resume=args.resume, recorder=recorder)
+                    detail.update(saved=count, limit_reached=count == args.limit)
+            finally:
+                manifest = args.output / "crawl_index.jsonl"
+                if manifest.is_file():
+                    recorder.freeze("crawl_index", manifest, "crawl_index.jsonl")
+                    atomic_json(marker, {"crawl_id": recorder.summary["crawl_id"], "run_id": recorder.id})
+            print(f"Crawl run {recorder.id}")
     except KeyboardInterrupt:
         raise SystemExit(130)
     print(f"Saved {count} new HTML pages in {args.output}")

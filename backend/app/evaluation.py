@@ -49,7 +49,7 @@ def redundancy(results):
     return repeats / len(results) if results else 0
 
 
-def run(database, vectors, questions, output, modes, limit=12):
+def run(database, vectors, questions, output, modes, limit=12, *, release_id=None, provider=None):
     if not modes or set(modes) - (set(MODES) | {"zero_neighbors"}):
         raise ValueError("Unsupported evaluation mode")
     items = [json.loads(line) for line in questions.read_text(encoding="utf-8-sig").splitlines()
@@ -57,7 +57,6 @@ def run(database, vectors, questions, output, modes, limit=12):
     if not items:
         raise ValueError("No benchmark questions")
     entries = []
-    provider = None
     model_load_ms = 0.0
     cold_ms = {}
     with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
@@ -72,8 +71,9 @@ def run(database, vectors, questions, output, modes, limit=12):
             from .dense import LocalEmbeddings, dense_search
 
             initial = time.perf_counter()
-            provider = LocalEmbeddings()
-            model_load_ms = (time.perf_counter() - initial) * 1000
+            if provider is None:
+                provider = LocalEmbeddings()
+                model_load_ms = (time.perf_counter() - initial) * 1000
 
         def retrieve(query, mode):
             if mode == "lexical":
@@ -110,7 +110,8 @@ def run(database, vectors, questions, output, modes, limit=12):
             values = [row[field] for row in rows if row[field] is not None]
             stats[field] = sum(values) / len(values) if values else None
         aggregates.append(stats)
-    summary = {"snapshot": sha256(database.read_bytes()).hexdigest(), "limit": limit,
+    summary = {"snapshot": sha256(database.read_bytes()).hexdigest(), "limit": limit, "release_id": release_id, "modes": list(modes),
+               "review_statuses": sorted({q.get("review_status", "unknown") for q in items}),
                "questions_digest": sha256(questions.read_bytes()).hexdigest(),
                "model": provider.fingerprint if provider else None, "generative_calls": 0,
                "aggregates": aggregates, "initial_query_ms": cold_ms,

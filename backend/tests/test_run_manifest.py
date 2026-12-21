@@ -123,3 +123,83 @@ def test_stale_publication_and_changed_release_are_rejected(tmp_path):
         stream.write(b"changed")
     with pytest.raises(ValueError, match="Release artifact changed"):
         read_release(args.snapshots, first["release_id"], verify=True)
+
+
+
+def test_cli_rollback_verifies_target_and_producing_run(tmp_path, monkeypatch, capsys):
+    from app.cli import main
+    from app.run_manifest import load_manifest
+
+    args = options(tmp_path)
+    first = run_pipeline(args, FixtureEmbeddings)
+    second = run_pipeline(args, FixtureEmbeddings)
+    assert pointer(args.snapshots)["release_id"] == second["release_id"]
+
+    def invoke(*argv):
+        monkeypatch.setattr("sys.argv", ["app.cli", *map(str, argv)])
+        main()
+        return json.loads(capsys.readouterr().out)
+
+    output = invoke("release-rollback", first["release_id"], "--runs", args.runs,
+                    "--snapshots", args.snapshots)
+    run_id = output["publication_run_id"]
+    _, rollback = load_manifest(args.runs, run_id)
+    assert rollback["rollback_release_id"] == first["release_id"]
+    assert rollback["parents"] == [first["run_id"]]
+    flags = ("--root", args.runs, "--snapshots", args.snapshots)
+    assert invoke("runs", *flags, "verify", run_id)["status"] == "succeeded"
+    database = args.snapshots / "releases" / first["release_id"] / "lexical.sqlite"
+    database.unlink()
+    with pytest.raises(ValueError, match="Release artifact inventory mismatch"):
+        invoke("runs", *flags, "verify", run_id)
+    export = tmp_path / "invalid-export.json"
+    with pytest.raises(ValueError, match="Release artifact inventory mismatch"):
+        invoke("runs", *flags, "--output", export, "export", run_id)
+    assert not export.exists()
+
+
+def test_build_reconciles_acquisition_bytes_across_resumed_runs(tmp_path, monkeypatch):
+    from app import crawl as crawler
+    from app.run_manifest import atomic_json
+
+    args = options(tmp_path)
+    args.root = tmp_path / "crawl"
+    args.html_root = args.root / "raw"
+    args.manifest = args.root / "crawl_index.jsonl"
+    monkeypatch.setattr(crawler, "SEEDS", ("/en/fixture?variant=1", "/en/fixture?variant=2"))
+
+    class Client:
+        def fetch(self, url, kind):
+            assert kind == "page"
+            title = "Harness" if url.endswith("1") else "Inspection log"
+            return url, 200, "text/html", f"<main><h1>{title}</h1><p>Evidence.</p></main>".encode()
+
+    with RunRecorder(args.runs, "crawl") as first:
+        assert crawler.crawl(args.root, Client(), limit=1, recorder=first) == 1
+        first.freeze("crawl_index", args.manifest, "crawl_index.jsonl")
+
+    with RunRecorder(args.runs, "crawl", parents=[first.id]) as second:
+        assert crawler.crawl(args.root, Client(), limit=1, resume=True, recorder=second) == 1
+        rows = [json.loads(line) for line in args.manifest.read_text(encoding="utf-8").splitlines()]
+        # Force reconciliation to find the first page's receipt in its producing attempt.
+        del rows[0]["raw_hash"]
+        args.manifest.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        second.freeze("crawl_index", args.manifest, "crawl_index.jsonl")
+    atomic_json(args.root / "crawl_lineage.json", {"run_id": second.id})
+    rows = [json.loads(line) for line in args.manifest.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 2 and rows[0]["file"] != rows[1]["file"]
+    assert "raw_hash" not in rows[0] and "raw_hash" in rows[1]
+    completed = run_pipeline(args, FixtureEmbeddings)
+    record = verify_run(args.runs, completed["run_id"])
+    assert record["parents"] == [second.id]
+    lineage = args.runs / completed["run_id"] / "corpus.jsonl"
+    assert {json.loads(line)["acquisition_status"] for line in lineage.read_text().splitlines()} == {"verified"}
+
+    before = pointer(args.snapshots)
+    (args.root / rows[0]["file"]).write_text("<main><h1>Altered content</h1><p>Evidence.</p></main>")
+    with pytest.raises(ValueError, match="Captured HTML differs from recorded acquisition"):
+        run_pipeline(args, FixtureEmbeddings)
+    assert pointer(args.snapshots) == before
+    failed = next(result for path in args.runs.glob("*/manifest.json")
+                  if (result := json.loads(path.read_bytes()))["status"] == "failed")
+    assert verify_run(args.runs, failed["run_id"])["status"] == "failed"

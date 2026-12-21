@@ -3,21 +3,21 @@
 import hashlib
 import json
 import sqlite3
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .corpus import audit
+from .crawl import audit_url
 from .dense import LocalEmbeddings, build_dense, load_vector_artifacts
 from .graph import build_graph
 from .index import build
 from .releases import pointer, publish, read_release, release_metadata
-from .run_manifest import RunRecorder, atomic_json, contained, file_info, verify_run
+from .run_manifest import RunRecorder, atomic_json, contained, load_manifest, read_events, verify_run
 
 
-def capture_corpus(args, recorder):
-    frozen = recorder.freeze("crawl_index", args.manifest, "inputs/crawl_index.jsonl")
+def capture_corpus(args, recorder, manifest):
     previous = args.legacy_exclusions or args.root / "excluded.jsonl"
     legacy = {}
     if previous.is_file():
@@ -36,11 +36,66 @@ def capture_corpus(args, recorder):
             (recorder.path / relative).write_bytes(raw)
         return {"raw_artifact": relative, "raw_hash": digest, "raw_bytes": len(raw)}
 
-    for row in audit(recorder.path / frozen["path"], args.root, args.html_root, capture_raw=keep_raw):
+    for row in audit(manifest, args.root, args.html_root, capture_raw=keep_raw):
         if row["reason"] == "included" and legacy.get(row["url"]) == "pdf_wrapper":
             row["reason"] = "review_prior_pdf_wrapper"
             del row["page"]
         yield row
+
+
+def acquisition_sources(runs, linked, manifest):
+    """Resolve receipts by saved file, using redacted URLs only for unambiguous legacy rows."""
+    candidates = defaultdict(set)
+    expected = {}
+    for line in manifest.read_text(encoding="utf-8-sig").splitlines():
+        if not line.strip():
+            continue
+        source = json.loads(line)
+        url = source.get("source_url") or source["url"]
+        file = source.get("local_path") or source["file"]
+        key = (file, audit_url(url))
+        candidates[key[1]].add(key)
+        if source.get("raw_hash"):
+            expected[key] = source["raw_hash"]
+
+    pending = [linked]
+    visited = set()
+    while pending:
+        run_id = pending.pop()
+        if run_id in visited:
+            continue
+        visited.add(run_id)
+        folder, run = load_manifest(runs, run_id)
+        if run["kind"] != "crawl":
+            continue
+        pending.extend(run["parents"])
+        for event in read_events(folder):
+            if event["stage"] != "acquisition" or event["state"] != "saved":
+                continue
+            detail = event["details"]
+            url, file, fingerprint = detail.get("final_url"), detail.get("file"), detail.get("raw_hash")
+            options = candidates[url]
+            keys = {(file, url)} & options if file else options if len(options) == 1 else set()
+            for key in keys:
+                if fingerprint and key in expected and expected[key] != fingerprint:
+                    raise ValueError("Acquisition receipts disagree for a crawl file")
+                if fingerprint:
+                    expected[key] = fingerprint
+    return expected
+
+
+def reconcile_acquisition(lineage, sources):
+    for row in lineage:
+        if not row["url"] or not row["file"]:
+            continue
+        expected = sources.get((row["file"], audit_url(row["url"])))
+        observed = row.get("raw_hash")
+        row["acquisition_status"] = (
+            "unverified" if expected is None else "verified" if expected == observed else "mismatch"
+        )
+        if expected is not None:
+            row["acquisition_hash"] = expected
+    return dict(Counter(row["acquisition_status"] for row in lineage if "acquisition_status" in row))
 
 
 def validate(database, vectors, digest, lineage):
@@ -115,13 +170,7 @@ def run_pipeline(args, provider_factory=LocalEmbeddings):
     marker = args.manifest.parent / "crawl_lineage.json"
     linked = json.loads(marker.read_bytes())["run_id"] if marker.is_file() else None
     parents = [parent for parent in dict.fromkeys((args.parent_run, linked)) if parent]
-    for parent in parents:
-        ancestor = verify_run(args.runs, parent)
-        if parent == linked:
-            inputs = [item for item in ancestor["artifacts"] if item["role"] == "crawl_index"]
-            if not inputs or any(file_info(args.manifest) != {key: item[key] for key in ("bytes", "sha256")}
-                                 for item in inputs):
-                raise ValueError("Crawl manifest differs from recorded acquisition")
+    upstream = {parent: verify_run(args.runs, parent) for parent in parents}
     with RunRecorder(args.runs, "build_release", configuration, parents) as recorder:
         with TemporaryDirectory(dir=releases) as temporary:
             stage = Path(temporary) / "release"
@@ -129,13 +178,29 @@ def run_pipeline(args, provider_factory=LocalEmbeddings):
             database, vectors = stage / "lexical.sqlite", stage / "dense"
             lineage = []
             with recorder.stage("audit") as info:
-                records = list(capture_corpus(args, recorder))
+                frozen = recorder.freeze("crawl_index", args.manifest, "inputs/crawl_index.jsonl")
+                manifest = recorder.path / frozen["path"]
+                expected = None
+                if linked:
+                    acquisition = upstream[linked]
+                    inputs = [item for item in acquisition["artifacts"] if item["role"] == "crawl_index"]
+                    if acquisition["kind"] != "crawl" or len(inputs) != 1 or any(
+                        frozen[key] != inputs[0][key] for key in ("bytes", "sha256")
+                    ):
+                        raise ValueError("Crawl manifest differs from recorded acquisition")
+                    expected = acquisition_sources(args.runs, linked, manifest)
+                records = list(capture_corpus(args, recorder, manifest))
                 lineage = [{key: value for key, value in row.items() if key != "page"} for row in records]
                 info["counts"] = dict(Counter(row["reason"] for row in lineage))
                 for relative in sorted({row["raw_artifact"] for row in lineage if "raw_artifact" in row}):
                     recorder.register_file("raw_html", recorder.path / relative, checkpoint=False)
                 corpus_file = recorder.path / "corpus.jsonl"
+                if expected is not None:
+                    info["acquisition"] = reconcile_acquisition(lineage, expected)
                 write_corpus(corpus_file, lineage)
+                if info.get("acquisition", {}).get("mismatch"):
+                    recorder.register_file("corpus_lineage", corpus_file)
+                    raise ValueError("Captured HTML differs from recorded acquisition")
             with recorder.stage("lexical") as info:
                 info["counts"] = build(records, database)
                 del records

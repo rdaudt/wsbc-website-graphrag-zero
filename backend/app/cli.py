@@ -108,6 +108,14 @@ def main():
                 evaluated = read_release(args.snapshots, result["evaluated_release_id"], verify=True)
                 if evaluated.build_run_id not in result["parents"]:
                     raise ValueError("Evaluation release is missing its build-run reference")
+            if result["kind"] == "rollback" and result.get("publication"):
+                from .releases import read_release
+
+                published = result["publication"]["release_id"]
+                target = read_release(args.snapshots, published, verify=True)
+                if (result.get("rollback_release_id") != published
+                        or target.build_run_id not in result["parents"]):
+                    raise ValueError("Rollback target is missing its build-run reference")
             if args.action == "export":
                 if not args.output:
                     raise ValueError("Run export requires --output")
@@ -130,11 +138,16 @@ def main():
         print(json.dumps(result, indent=2))
         return
     if args.command == "release-rollback":
-        from .releases import pointer, publish
-        from .run_manifest import RunRecorder
+        from .releases import pointer, publish, read_release
+        from .run_manifest import RunRecorder, verify_run
 
         previous = pointer(args.snapshots)
-        with RunRecorder(args.runs, "rollback") as record:
+        target = read_release(args.snapshots, args.release_id)
+        origin = verify_run(args.runs, target.build_run_id)
+        if origin.get("release_id") != target.release_id:
+            raise ValueError("Rollback target does not match its producing run")
+        with RunRecorder(args.runs, "rollback", parents=[target.build_run_id]) as record:
+            record.summary["rollback_release_id"] = target.release_id
             output = publish(args.snapshots, args.release_id, record, previous, "rollback")
         print(json.dumps(output, indent=2))
         return

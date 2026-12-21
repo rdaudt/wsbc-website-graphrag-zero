@@ -188,7 +188,8 @@ def crawl(root, client, *, limit, resume=False, recorder=None):
                                 outcome = "saved"
                                 record = {"url": final, "file": f"raw/{name}", "status": status,
                                           "content_type": content_type,
-                                          "fetched_at": datetime.now(UTC).isoformat()}
+                                          "fetched_at": datetime.now(UTC).isoformat(),
+                                          "raw_hash": hashlib.sha256(raw).hexdigest()}
                 except HTTPError as error:
                     if error.code in {429, 503}:
                         raise
@@ -201,7 +202,8 @@ def crawl(root, client, *, limit, resume=False, recorder=None):
                     recorder.event("acquisition", outcome, {
                         "request_url": audit_url(url), "final_url": audit_url(record["url"]) if record else None,
                         "kind": kind, "discovered": len(children),
-                        "raw_hash": hashlib.sha256(raw).hexdigest() if record else None,
+                        "file": record["file"] if record else None,
+                        "raw_hash": record["raw_hash"] if record else None,
                     })
                 with connection:
                     if record:

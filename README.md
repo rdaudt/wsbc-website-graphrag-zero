@@ -70,6 +70,33 @@ Git tracks the application, documentation, dependency locks, and small synthetic
 
 From `frontend/`, run `rtk npm.cmd ci` then `rtk npm.cmd run build`. From the repository root, run `rtk proxy .venv/Scripts/python.exe -m uvicorn app.api:app --host 127.0.0.1 --port 8000`. Open `http://127.0.0.1:8000`. Choose Keyword if only the lexical index is available. The answer action is disabled unless both `OPENAI_API_KEY` and `WSBC_ANSWER_MODEL` are set. Enabling answers permits a single provider request containing the selected HTML excerpts per explicit action.
 
+If your answer settings are in a local `.env` file, install `python-dotenv` with `rtk proxy .venv/Scripts/python.exe -m pip install python-dotenv` and append `--env-file .env` to the server command.
+
+## Capture a public search answer
+
+For the live comparison pilot, use the local Chrome extension with your regular Chrome profile.
+
+1. Build the frontend and start the app at `http://127.0.0.1:8000` using the commands above.
+2. In Chrome, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and select this repo's `chrome-extension` directory.
+3. Ask a public-information question in [WorkSafeBC AI Website Search](https://aiwebsitesearch.online.worksafebc.com/Chat). Once the response finishes, click **Capture WorkSafeBC answer** in Chrome's Extensions menu.
+4. In the new comparison tab, click **Generate GraphRAG Zero answer**. Review both answers and their sources, then optionally rate the comparison and add a note.
+
+The capture and review stay in that comparison tab. Reloading or closing it clears the review. The extension reads the latest completed reply only when invoked on the WorkSafeBC chat tab.
+
+### Standalone Playwright CLI
+
+For the stakeholder comparison pilot, the local Playwright CLI submits one question to WorkSafeBC's public AI search and prints the answer and source links as JSON. From the repository root, install the optional dependency and its browser, then run the CLI.
+
+```powershell
+rtk proxy .venv/Scripts/python.exe -m pip install playwright
+rtk proxy .venv/Scripts/python.exe -m playwright install chromium
+rtk proxy .venv/Scripts/python.exe -m app.public_search "As an employer, when do I need to report an injury?"
+```
+
+Review the terms and complete any challenge in the visible browser window. The CLI submits the question when the form is ready. Use public-information questions without personal or claim details. Successful captures go to stdout. Browser instructions and failure messages go to stderr, and a failed capture exits with a nonzero status. Use `--timeout` to adjust the wait per browser step in seconds.
+
+Pass `--manual-submit` to have the CLI fill the question and wait for you to click **Send** in the browser.
+
 ## Evaluation
 
 Provide a JSONL file following the design schema and run:

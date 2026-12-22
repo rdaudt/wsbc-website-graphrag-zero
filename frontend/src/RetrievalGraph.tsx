@@ -74,7 +74,7 @@ export function RetrievalGraph({ graph, searchId, returned }: {
       style: [
         { selector: 'node', style: { label: 'data(label)', 'font-size': 12, width: 36, height: 36, 'background-color': '#64748b' } },
         { selector: '.community', style: { 'background-opacity': 0.12, 'border-width': 1,
-          'border-color': '#64748b', 'text-valign': 'top', padding: '16px' } },
+          'border-color': '#64748b', 'text-valign': 'top', 'color': '#9a3412', 'font-size': 14, 'font-weight': 'bold', padding: '16px' } },
         { selector: '.returned', style: { 'background-color': '#2563eb' } },
         { selector: '.context', style: { 'background-color': '#047857', 'border-color': '#064e3b', 'border-width': 3 } },
         { selector: 'edge', style: { width: 2, 'curve-style': 'bezier', 'line-color': '#475569' } },

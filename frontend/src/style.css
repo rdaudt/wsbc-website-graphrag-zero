@@ -1,2 +1,13 @@
 *{box-sizing:border-box}body{margin:0;background:#f5f4ef;color:#192823;font:16px/1.55 system-ui,sans-serif}main{max-width:52rem;margin:0 auto;padding:3rem 1.25rem}h1{font:650 clamp(2rem,6vw,3.4rem)/1.1 Georgia,serif;letter-spacing:-.035em;margin:0}header{border-top:4px solid #21614f;padding-top:1rem;margin-bottom:2rem}header p{color:#45574e;max-width:42rem}label{display:inline-block;font-weight:600}input,select,button{font:inherit;border:1px solid #546a61;border-radius:.35rem;background:#fff;color:inherit;padding:.45rem .65rem}input{width:100%;min-width:0}button{background:#193f33;color:white;cursor:pointer}button:disabled{opacity:.65}.search{display:flex;gap:.5rem;margin:.35rem 0 .8rem}.actions{display:flex;flex-wrap:wrap;gap:1rem;justify-content:space-between}.actions select{margin-left:.5rem}a{color:#175642}article,section{background:#fff;border:1px solid #d5ded6;border-radius:.4rem;padding:1rem;margin:1rem 0}h2{font-size:1.2rem;margin:0 0 .5rem}.excerpt{white-space:pre-line}pre{overflow:auto}summary{cursor:pointer}:focus-visible{outline:3px solid #965510;outline-offset:2px}
 .comparison{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.8rem}.comparison h3{font-size:1rem}table{border-collapse:collapse;width:100%;overflow-wrap:anywhere}th,td{text-align:left;border-bottom:1px solid #d5ded6;padding:.4rem}li>button{margin:.2rem 0}
+
+.answer-review { max-width: 76rem; }
+.answer-review form { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
+.answer-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.answer-comparison p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer-comparison section { margin: 0; }
+.answer-review label[for="review-note"] { display: block; margin-top: .75rem; }
+.answer-review textarea { display: block; width: 100%; min-height: 5rem; font: inherit; }
+@media (max-width: 44rem) {
+  .answer-comparison { grid-template-columns: 1fr; }
+}

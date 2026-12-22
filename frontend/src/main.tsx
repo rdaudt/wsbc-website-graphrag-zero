@@ -5,11 +5,21 @@ import './style.css';
 type Evidence = { id:string; document_id:string; title:string; url:string; anchor:string|null; section:string[]; text:string; kind:string; retrieval_reasons:string[]; topic_ids?:string[] };
 type Results = { warnings?:string[]; mode:string; search_id:string; results:Evidence[]; trace:{ retrieval_ms:number } };
 type Topic = {id:string;label:string;size:number};
-type Answer = { answer?:string; status_message?:string; coverage_status:string; citations:{handle:string;url:string;anchor:string|null}[] };
+type Answer = { answer?:string; status_message?:string; coverage_status:string; citations:{handle:string;url:string;anchor:string|null;title?:string|null}[] };
+type PublicAnswer = {question:string; answer:string; sources:{title:string; url:string}[]};
 const modes = [['lexical','Keyword'],['vector','Semantic'],['hybrid','Hybrid'],['zero','Topic-guided'],['zero_structure','Topic and link-guided']];
 
 function source(url:string, anchor:string|null) {
   return anchor ? url + '#' + encodeURIComponent(anchor) : url;
+}
+
+function AnswerSources({citations}:{citations:Answer['citations']}) {
+  if (!citations.length) return null;
+  return <ul>{citations.map(item=><li key={item.handle}>
+    <a target="_blank" rel="noopener noreferrer" href={source(item.url,item.anchor)}>
+      [{item.handle}] {item.title?.trim() || item.url}
+    </a>
+  </li>)}</ul>;
 }
 
 async function post<T>(route:string,body:object):Promise<T> {
@@ -17,6 +27,83 @@ async function post<T>(route:string,body:object):Promise<T> {
   const payload = await response.json();
   if (!response.ok) throw new Error(typeof payload.detail === 'string' ? payload.detail : 'Check the search input.');
   return payload;
+}
+
+function readPublicAnswer(raw:string):PublicAnswer {
+  const value = JSON.parse(raw);
+  if (typeof value?.question !== 'string' || !value.question.trim() || value.question.length > 500 ||
+      typeof value.answer !== 'string' || !value.answer.trim() || !Array.isArray(value.sources)) {
+    throw new Error('Invalid capture.');
+  }
+  const sources = value.sources.filter((item:unknown) => {
+    if (typeof item !== 'object' || item === null || !('url' in item) || !('title' in item) ||
+        typeof item.url !== 'string' || typeof item.title !== 'string') return false;
+    try {
+      return ['http:', 'https:'].includes(new URL(item.url).protocol);
+    } catch {
+      return false;
+    }
+  });
+  return {question:value.question, answer:value.answer, sources};
+}
+
+function AnswerComparison({publicAnswer}:{publicAnswer:PublicAnswer}) {
+  const [mode,setMode] = useState('zero_structure');
+  const [answer,setAnswer] = useState<Answer|null>(null);
+  const [status,setStatus] = useState('');
+  const [busy,setBusy] = useState(false);
+  const [rating,setRating] = useState('');
+  const [note,setNote] = useState('');
+
+  async function compare(event:FormEvent) {
+    event.preventDefault();
+    setBusy(true); setStatus('Searching…'); setAnswer(null); setRating(''); setNote('');
+    try {
+      const found = await post<Results>('search',{query:publicAnswer.question,mode});
+      setStatus('Generating answer…');
+      const generated = await post<Answer>('answers',{search_id:found.search_id});
+      setAnswer(generated);
+      setStatus('');
+    } catch(error) { setStatus(String(error)); }
+    finally { setBusy(false); }
+  }
+
+  return <main className="answer-review">
+    <header><h1>Compare answers</h1><p>{publicAnswer.question}</p></header>
+    <form onSubmit={compare}>
+      <label htmlFor="review-mode">Retrieval mode</label>
+      <select id="review-mode" value={mode} disabled={busy} onChange={event=>setMode(event.target.value)}>
+        {modes.map(([value,label])=><option key={value} value={value}>{label}</option>)}
+      </select>
+      <button disabled={busy}>Generate GraphRAG Zero answer</button>
+    </form>
+    <p role="status">{status}</p>
+    <div className="answer-comparison">
+      <section>
+        <h2>GraphRAG Zero</h2>
+        {answer && <>
+          <p>{answer.answer ?? answer.status_message ?? ('Coverage status — ' + answer.coverage_status)}</p>
+          <AnswerSources citations={answer.citations}/>
+        </>}
+      </section>
+      <section>
+        <h2>WorkSafeBC public search</h2>
+        <p>{publicAnswer.answer}</p>
+        {!!publicAnswer.sources.length && <ul>{publicAnswer.sources.map(item=><li key={item.url}>
+          <a target="_blank" rel="noopener noreferrer" href={item.url}>{item.title}</a>
+        </li>)}</ul>}
+      </section>
+    </div>
+    {answer && ['sufficient','partial','insufficient'].includes(answer.coverage_status) && <section>
+      <label htmlFor="review-rating">How close are the answers?</label>
+      <select id="review-rating" value={rating} onChange={event=>setRating(event.target.value)}>
+        <option value="">Choose a rating</option>
+        {['Close','Mostly close','Materially different'].map(label=><option key={label}>{label}</option>)}
+      </select>
+      <label htmlFor="review-note">Reviewer note (optional)</label>
+      <textarea id="review-note" value={note} onChange={event=>setNote(event.target.value)} />
+    </section>}
+  </main>;
 }
 
 function App() {
@@ -129,7 +216,7 @@ function App() {
       <button type="button" onClick={generate} disabled={busy}>Generate answer</button>
     </div>}
     {answer && <section aria-label="AI answer"><h2>AI answer</h2><p>{answer.answer ?? answer.status_message ?? ('Coverage status — ' + answer.coverage_status)}</p>
-      <ul>{answer.citations.map(item=><li key={item.handle}><a target="_blank" rel="noopener noreferrer" href={source(item.url,item.anchor)}>{item.handle} source</a></li>)}</ul>
+      <AnswerSources citations={answer.citations}/>
     </section>}
     {[...pages.values()].map(rows=><article key={rows[0].document_id}>
       <h2><a target="_blank" rel="noopener noreferrer" href={rows[0].url}>{rows[0].title || rows[0].url}</a></h2>
@@ -145,4 +232,15 @@ function App() {
   </main>;
 }
 
-createRoot(document.getElementById('root')!).render(<App/>);
+const root = createRoot(document.getElementById('root')!);
+const captured = new URLSearchParams(window.location.hash.slice(1)).get('publicAnswer');
+if (captured === null) {
+  root.render(<App/>);
+} else {
+  window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  try {
+    root.render(<AnswerComparison publicAnswer={readPublicAnswer(captured)}/>);
+  } catch {
+    root.render(<main><p>The captured answer could not be read. Try capturing it again in Chrome.</p></main>);
+  }
+}

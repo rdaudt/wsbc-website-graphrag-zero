@@ -195,7 +195,8 @@ def validate_answer(payload, evidence):
         answer = "The selected HTML passages do not provide enough evidence to answer."
     return {"answer": answer, "coverage_status": coverage,
             "citations": [{"handle": handle, "url": evidence[handle]["url"],
-                           "anchor": evidence[handle]["anchor"], "passage_id": evidence[handle]["id"]}
+                           "anchor": evidence[handle]["anchor"], "passage_id": evidence[handle]["id"],
+                           "title": evidence[handle].get("title")}
                           for handle in dict.fromkeys(declared)]}
 
 
@@ -227,7 +228,13 @@ def answers(request: AnswerRequest):
         return report({"coverage_status": "insufficient", "citations": [], "generative_calls": 0, "scope": SCOPE})
     key, model = os.getenv("OPENAI_API_KEY"), os.getenv("WSBC_ANSWER_MODEL")
     if not key or not model:
-        return report({"coverage_status": "disabled", "citations": [], "generative_calls": 0, "scope": SCOPE})
+        missing = ", ".join(name for name, value in (
+            ("OPENAI_API_KEY", key), ("WSBC_ANSWER_MODEL", model)
+        ) if not value)
+        return report({
+            "coverage_status": "disabled", "citations": [], "generative_calls": 0, "scope": SCOPE,
+            "status_message": f"Answer generation is disabled. Set {missing} for the app server and restart it.",
+        })
     evidence = {f"S{i}": row for i, row in enumerate(hits[:8], 1)}
     request_body = {"model": model, "max_completion_tokens": 700,
                     "response_format": {"type": "json_object"},

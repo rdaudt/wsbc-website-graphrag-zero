@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Capture WorkSafeBC Answer",
+  "version": "0.1.0",
+  "description": "Open a completed WorkSafeBC search answer in the local GraphRAG Zero comparison.",
+  "permissions": ["activeTab", "scripting"],
+  "action": {
+    "default_title": "Capture WorkSafeBC answer",
+    "default_popup": "popup.html"
+  }
+}

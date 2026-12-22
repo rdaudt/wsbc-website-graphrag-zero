@@ -61,6 +61,17 @@ def test_real_indexes_with_deterministic_fixture_vectors(tmp_path):
         filtered = dense_search(db, connection, target, provider, "Noise", "zero_structure", 3,
                                 eligible=only_noise)
         assert [row["title"] for row in filtered] == ["Noise"]
+        from app.api import retrieval_graph
+
+        trace = {"seeds": [], "memberships": {}, "paths": [], "communities": []}
+        traced = dense_search(db, connection, target, provider, "Harness", "zero_structure", 3, trace=trace)
+        assert traced == rows
+        preview = retrieval_graph(connection, trace, traced)
+        node_ids = {node["id"] for node in preview["nodes"]}
+        assert preview["communities"]
+        assert any(edge["type"] == "html_hyperlink" for edge in preview["edges"])
+        assert all({edge["source"], edge["target"]} <= node_ids for edge in preview["edges"])
+        assert [item["id"] for item in preview["context"]] == [row["id"] for row in traced]
         assert any(path["href"] == "/radiation#light"
                    for row in rows for path in row["graph_paths"])
 

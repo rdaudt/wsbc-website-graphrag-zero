@@ -1,9 +1,10 @@
+import { RetrievalGraph, type GraphData } from './RetrievalGraph';
 import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 
 type Evidence = { id:string; document_id:string; title:string; url:string; anchor:string|null; section:string[]; text:string; kind:string; retrieval_reasons:string[]; topic_ids?:string[] };
-type Results = { warnings?:string[]; mode:string; search_id:string; results:Evidence[]; trace:{ retrieval_ms:number } };
+type Results = { graph?:GraphData; warnings?:string[]; mode:string; search_id:string; results:Evidence[]; trace:{ retrieval_ms:number } };
 type Topic = {id:string;label:string;size:number};
 type Answer = { answer?:string; status_message?:string; coverage_status:string; citations:{handle:string;url:string;anchor:string|null;title?:string|null}[] };
 type PublicAnswer = {question:string; answer:string; sources:{title:string; url:string}[]};
@@ -138,7 +139,7 @@ function App() {
     event.preventDefault();
     setBusy(true); setStatus('Searching…'); setAnswer(null); setKind(''); setResults(null);
     try {
-      const found = await post<Results>('search',{query,mode,document_type:kind||null,topic_id:topicFilter?.id??null});
+      const found = await post<Results>('search',{query,mode,include_graph:true,document_type:kind||null,topic_id:topicFilter?.id??null});
       setResults(found);
       setStatus(found.results.length ? found.results.length + ' passages · ' + Math.round(found.trace.retrieval_ms) + ' ms' : found.warnings?.[0] ?? 'No matching HTML passages.');
     } catch(error) { setStatus(String(error)); }
@@ -178,7 +179,7 @@ function App() {
   }
 
   return <main>
-    <header><h1>WorkSafeBC HTML Search</h1><p>Experimental search over an offline collection of WorkSafeBC HTML pages. PDFs and wrappers are excluded. This is an independent service.</p></header>
+    <header><h1>WorksafeBC GraphRag Zero Search</h1><p>Experimental search over an offline collection of WorkSafeBC HTML pages. PDFs and wrappers are excluded. This is an independent service.</p></header>
     <form onSubmit={run}>
       <label htmlFor="query">Search the collection</label>
       <div className="search"><input id="query" value={query} onChange={event=>setQuery(event.target.value)} maxLength={500} required/><button disabled={busy}>Search</button></div>
@@ -196,6 +197,8 @@ function App() {
       <button type="button" onClick={()=>explore()}>Explore topics</button>
     </div>
     <p role="status">{status}</p>
+    {results?.graph && <RetrievalGraph key={results.search_id} graph={results.graph}
+      searchId={results.search_id} returned={results.results.map(row=>row.id)} />}
     {!!comparison.length && <section><h2>Mode comparison</h2><div className="comparison">{comparison.map(run=><div key={run.mode}>
       <h3>{modes.find(([key])=>key===run.mode)?.[1]}</h3><p>{Math.round(run.trace.retrieval_ms)} ms</p>
       <ol>{run.results.map(row=><li key={row.id}><a target="_blank" rel="noopener noreferrer" href={source(row.url,row.anchor)}>{row.title}</a></li>)}</ol>

@@ -163,7 +163,7 @@ def build_dense(database, target, cache_path, provider):
 
 
 def dense_search(database, connection, target, provider, query, mode, limit, budget=6000,
-                 eligible=None):
+                 eligible=None, trace=None):
     snapshot = snapshot_digest(database)
     directory = target / snapshot
     meta = json.loads((directory / "model.json").read_text(encoding="utf-8"))
@@ -197,7 +197,9 @@ def dense_search(database, connection, target, provider, query, mode, limit, bud
     if mode in {"zero", "zero_structure", "zero_neighbors"}:
         from .graph import sample_topics
 
-        topic_by_id = {pid: topic for pid, topic in sample_topics(directory, ids, query_vector[0], order[:20])
+        if trace is not None:
+            trace["seeds"].extend(order[:20])
+        topic_by_id = {pid: topic for pid, topic in sample_topics(directory, ids, query_vector[0], order[:20], trace=trace)
                        if eligible is None or pid in eligible}
         reserved = max(len(exact), min(len(exact) + 1, limit - 1))
         order = list(dict.fromkeys(order[:reserved] + list(topic_by_id) + order))[:300]
@@ -207,6 +209,8 @@ def dense_search(database, connection, target, provider, query, mode, limit, bud
 
         paths = {pid: [trace] for pid, trace in semantic_neighbor_candidates(directory, order[:12]).items()
                  if eligible is None or pid in eligible}
+        if trace is not None:
+            trace["seeds"].extend(order[:12])
         order = list(dict.fromkeys(order[:reserved] + list(paths) + order))[:300]
     if mode == "zero_structure":
         from .structure import explicit_targets
@@ -214,6 +218,8 @@ def dense_search(database, connection, target, provider, query, mode, limit, bud
         paths = {pid: trace for pid, trace in explicit_targets(connection, order[:12]).items()
                  if eligible is None or pid in eligible}
         reserved = max(len(exact), min(len(exact) + 1, limit - 1))
+        if trace is not None:
+            trace["seeds"].extend(order[:12])
         linked = sorted(paths, key=lambda pid: (
             vector_rank.get(pid, 101), pid
         ))[:3]
@@ -223,6 +229,9 @@ def dense_search(database, connection, target, provider, query, mode, limit, bud
 
         reserve = min(limit, reserved + (min(3, len(paths)) if mode == "zero_structure" else 0))
         order = diversify(directory, ids, query_vector[0], order, reserve, limit, topic_by_id)
+    if trace is not None:
+        trace["memberships"] = topic_by_id
+        trace["paths"] = [edge for edges in paths.values() for edge in edges]
     connection.row_factory = sqlite3.Row
     results = []
     for pid in order:

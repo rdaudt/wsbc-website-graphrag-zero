@@ -11,3 +11,13 @@
 @media (max-width: 44rem) {
   .answer-comparison { grid-template-columns: 1fr; }
 }
+
+.retrieval-graph { position: relative; left: 50%; width: min(90rem, calc(100vw - 3rem)); transform: translateX(-50%); }
+.graph-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; margin-bottom: .75rem; }
+.graph-controls input { width: auto; }
+.graph-legend { padding: 0; list-style: none; }
+.graph-key { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; background: #64748b; }
+.context-key { background: #047857; }
+.returned-key { background: #2563eb; }
+.retrieval-canvas { height: clamp(28rem, 75vh, 62rem); border: 1px solid #64748b; border-radius: 8px; }
+.graph-preview { height: 5rem; overflow: auto; overflow-wrap: anywhere; }

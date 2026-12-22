@@ -130,7 +130,7 @@ def read_topics(directory, metadata_stamp, centroid_stamp):
     return topics, centroids
 
 
-def sample_topics(directory, ids, query, seeds):
+def sample_topics(directory, ids, query, seeds, trace=None):
     vectors = np.load(directory / "vectors.npy", mmap_mode="r", allow_pickle=False)
     topics, centroids = read_topics(directory, (directory / "topics.json").stat().st_mtime_ns,
                                     (directory / "topic_vectors.npy").stat().st_mtime_ns)
@@ -144,6 +144,8 @@ def sample_topics(directory, ids, query, seeds):
             rank.append((score, topic["id"], topic))
     members_by_topic = []
     for _, topic_id, topic in sorted(rank, key=lambda item: (-item[0], item[1]))[:8]:
+        if trace is not None:
+            trace["communities"].append({"id": topic_id, "label": topic["label"]})
         locations = [row_ids[pid] for pid in topic["members"]]
         scores = vectors[locations] @ query
         cutoff = max(0.25, float(scores.max()) * 0.55)

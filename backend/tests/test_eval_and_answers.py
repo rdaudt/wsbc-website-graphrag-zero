@@ -57,6 +57,8 @@ def test_requested_answer_uses_one_transport_and_rejects_unknown_ids(monkeypatch
     assert result["coverage_status"] == "unverified"
     assert result["failure_reason"] == "unverified_citations"
     assert len(calls) == 1
+    message = json.loads(calls[0].data)["messages"][-1]
+    assert json.loads(message["content"])["excerpts"] == {"S1": record["text"]}
 
 
 

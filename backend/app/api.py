@@ -81,6 +81,7 @@ class SearchRequest(BaseModel):
     document_type: str | None = Field(default=None, max_length=80)
     topic_id: str | None = Field(default=None, max_length=64)
     language: str | None = Field(default=None, max_length=16)
+    include_graph: bool = False
 
 
 class AnswerRequest(BaseModel):
@@ -121,22 +122,64 @@ def status():
             **current_release().provenance()}
 
 
-def cache_search(query, hits):
+def answer_evidence(hits):
+    return {f"S{i}": row for i, row in enumerate(hits[:8], 1)}
+
+
+def graph_nodes(db, ids):
+    if not ids:
+        return []
+    db.row_factory = sqlite3.Row
+    placeholders = ",".join("?" for _ in ids)
+    return [dict(row) for row in db.execute(
+        f"""SELECT p.id, p.anchor, p.text, d.title, d.url
+            FROM passages p JOIN documents d ON d.id=p.document_id
+            WHERE p.id IN ({placeholders}) ORDER BY p.id""", sorted(ids)
+    )]
+
+
+def graph_edges(paths):
+    return list({(source, target, edge["type"]): {
+        "source": source, "target": target, "type": edge["type"],
+    } for edge in paths
+        if (source := edge.get("seed_passage") or edge.get("source_passage") or edge.get("source"))
+        and (target := edge.get("target_passage") or edge.get("target"))}.values())
+
+
+def retrieval_graph(db, trace, hits):
+    edges = graph_edges(trace["paths"])
+    seeds = sorted(set(trace["seeds"]))
+    returned = [hit["id"] for hit in hits]
+    ids = set(seeds) | set(returned) | trace["memberships"].keys()
+    ids.update(edge[end] for edge in edges for end in ("source", "target"))
+    return {"nodes": graph_nodes(db, ids), "edges": edges, "seeds": seeds,
+            "communities": trace["communities"], "memberships": trace["memberships"],
+            "context": [{"handle": handle, "id": row["id"]}
+                        for handle, row in answer_evidence(hits).items()]}
+
+
+def graph_snapshot():
+    return (current_release().provenance(), sha256(current_release().database.read_bytes()).hexdigest())
+
+
+def cache_search(query, hits, snapshot=None):
     key = str(uuid4())
     with evidence_lock:
         while len(evidence_cache) >= 64:
             evidence_cache.popitem(last=False)
-        evidence_cache[key] = (time.monotonic(), query, hits, current_release().provenance())
+        evidence_cache[key] = (time.monotonic(), query, hits, current_release().provenance(), snapshot)
     return key
 
 
 @app.post("/api/v1/search")
 def retrieve(request: SearchRequest):
     start = time.perf_counter()
+    graph_trace = {"seeds": [], "memberships": {}, "paths": [], "communities": []} if request.include_graph else None
     normalized_query = request.query.casefold()
     if re.search(r"\b(?:full|complete|entire|verbatim)\s+(?:text|contents?|document)\b", normalized_query) and re.search(r"\bpdf\b", normalized_query):
         key = cache_search(request.query, [])
         return {"search_id": key, "request_id": key, **current_release().provenance(), "mode": request.mode, "results": [], "scope": SCOPE,
+                **({"graph": retrieval_graph(None, graph_trace, [])} if request.include_graph else {}),
                 "warnings": ["The contents of PDFs are outside the offline HTML collection."],
                 "trace": {"generative_calls": 0, "retrieval_ms": (time.perf_counter()-start)*1e3}}
     with closing(connect()) as db:
@@ -168,11 +211,13 @@ def retrieve(request: SearchRequest):
             try:
                 with inference_lock:
                     hits = dense_search(current_release().database, db, current_release().vectors, embeddings(),
-                                        request.query, request.mode, request.limit, eligible=eligible)
+                                        request.query, request.mode, request.limit, eligible=eligible, trace=graph_trace)
             except (FileNotFoundError, OSError) as error:
                 raise HTTPException(503, "Build dense and graph artifacts for this snapshot") from error
-    key = cache_search(request.query, hits)
-    return {"search_id": key, "request_id": key, **current_release().provenance(), "mode": request.mode, "results": hits, "scope": SCOPE,
+        graph = {"graph": retrieval_graph(db, graph_trace, hits)} if request.include_graph else {}
+        snapshot = graph_snapshot() if graph else None
+    key = cache_search(request.query, hits, snapshot)
+    return {"search_id": key, "request_id": key, **current_release().provenance(), "mode": request.mode, "results": hits, "scope": SCOPE, **graph,
             "trace": {"generative_calls": 0, "retrieval_ms": (time.perf_counter() - start) * 1e3}}
 
 
@@ -235,7 +280,7 @@ def answers(request: AnswerRequest):
             "coverage_status": "disabled", "citations": [], "generative_calls": 0, "scope": SCOPE,
             "status_message": f"Answer generation is disabled. Set {missing} for the app server and restart it.",
         })
-    evidence = {f"S{i}": row for i, row in enumerate(hits[:8], 1)}
+    evidence = answer_evidence(hits)
     request_body = {"model": model, "max_completion_tokens": 700,
                     "response_format": {"type": "json_object"},
                     "messages": [
@@ -373,8 +418,16 @@ def topic_passages(topic_id: str):
 
 
 @app.get("/api/v1/graph/neighborhood")
-def neighborhood(node_id: str):
+def neighborhood(node_id: str, search_id: str | None = None):
     from .structure import explicit_targets
+
+    if search_id is not None:
+        with evidence_lock:
+            cached = evidence_cache.get(search_id)
+        if not cached or time.monotonic() - cached[0] > 600:
+            raise HTTPException(404, "Search evidence expired. Run the search again.")
+        if len(cached) < 5 or cached[4] != graph_snapshot():
+            raise HTTPException(409, "Search snapshot changed. Run the search again.")
 
     with closing(connect()) as db:
         if not db.execute("SELECT 1 FROM passages WHERE id=?", (node_id,)).fetchone():
@@ -390,6 +443,11 @@ def neighborhood(node_id: str):
                     edges.append(edge)
                 if len(edges) == 30:
                     break
+    if search_id is not None:
+        edges = graph_edges(edges)
+        ids = {edge[end] for edge in edges for end in ("source", "target")}
+        with closing(connect()) as db:
+            return {"node_id": node_id, "edges": edges, "nodes": graph_nodes(db, ids)}
     return {"node_id": node_id, "edges": edges}
 
 
@@ -399,7 +457,7 @@ def compare(request: SearchRequest):
     selected = current_release()
     token = bound_release.set(selected)
     try:
-        return {"results": [retrieve(request.model_copy(update={"mode": mode}))
+        return {"results": [retrieve(request.model_copy(update={"mode": mode, "include_graph": False}))
                             for mode in modes], **selected.provenance(), "generative_calls": 0}
     finally:
         bound_release.reset(token)

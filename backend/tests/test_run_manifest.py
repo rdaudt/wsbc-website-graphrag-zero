@@ -46,6 +46,23 @@ def test_published_passage_traces_to_frozen_bytes_and_rolls_back(tmp_path, monke
     assert response["release_id"] == first["release_id"]
     assert response["build_run_id"] == first["run_id"]
     passage = response["results"][0]
+    graph_token = api.bound_release.set(selected)
+    try:
+        graph_response = api.full_graph_map()
+        graph_map = json.loads(Path(graph_response.path).read_text(encoding="utf-8"))
+        assert graph_response.headers["x-graph-release"] == first["release_id"]
+        assert len(graph_map["nodes"]) == 3
+        assert all(edge["source"] in {node["id"] for node in graph_map["nodes"]}
+                   and edge["target"] in {node["id"] for node in graph_map["nodes"]}
+                   for edge in graph_map["edges"])
+        graph_hits = api.search_graph_nodes("Harness")
+        assert graph_hits["results"]
+        assert graph_hits["results"][0]["id"] == passage["id"]
+        detail = api.full_graph_node(passage["id"])
+        assert detail["community_id"] == graph_hits["results"][0]["community_id"]
+        assert detail["url"] == passage["url"]
+    finally:
+        api.bound_release.reset(graph_token)
     folder = args.runs / first["run_id"]
     corpus = [json.loads(line) for line in (folder / "corpus.jsonl").read_text().splitlines()]
     row = next(row for row in corpus if row["url"] == passage["url"])

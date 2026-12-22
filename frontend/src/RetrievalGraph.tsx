@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import cytoscape, { type Core } from 'cytoscape';
+import { useMemo, useState } from 'react';
+import { CommunityGraph } from './CommunityGraph';
+import type { GraphEdge, GraphNode } from './graphData';
 
 type Passage = { id: string; title: string; text: string; url: string; anchor: string | null };
 type Edge = { source: string; target: string; type: string };
@@ -14,8 +15,6 @@ export type GraphData = Neighborhood & {
 export function RetrievalGraph({ graph, searchId, returned }: {
   graph: GraphData; searchId: string; returned: string[];
 }) {
-  const container = useRef<HTMLDivElement>(null);
-  const canvas = useRef<Core | null>(null);
   const [preview, setPreview] = useState<string>();
   const [selected, setSelected] = useState<string>();
   const [contextOnly, setContextOnly] = useState(false);
@@ -25,11 +24,12 @@ export function RetrievalGraph({ graph, searchId, returned }: {
   const [expanded, setExpanded] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const handles = new Map(graph.context.map(({ id, handle }) => [id, handle]));
-  const nodes = [...new Map([...graph.nodes, ...extra.nodes].map(node => [node.id, node])).values()];
+  const handles = useMemo(() => new Map(graph.context.map(({ id, handle }) => [id, handle])), [graph.context]);
+  const nodes = useMemo(() => [...new Map([...graph.nodes, ...extra.nodes].map(node => [node.id, node])).values()],
+    [graph.nodes, extra.nodes]);
   const visible = contextOnly
     ? graph.context.flatMap(({ id }) => nodes.filter(node => node.id === id))
-    : nodes.filter(node => (showTrace || returned.includes(node.id) || extra.nodes.some(extraNode => extraNode.id === node.id))
+    : nodes.filter(node => (showTrace || returned.includes(node.id) || extra.nodes.some(item => item.id === node.id))
       && (!showTrace || !collapsed.includes(graph.memberships[node.id])));
   const candidates = graph.nodes.filter(node => !returned.includes(node.id));
   const roles = (id: string) => [
@@ -44,61 +44,48 @@ export function RetrievalGraph({ graph, searchId, returned }: {
   const passage = visible.find(node => node.id === selected);
   const hovered = visible.find(node => node.id === preview);
 
-  useEffect(() => {
-    if (!container.current) return;
+  const mapNodes = useMemo(() => {
+    const groups = new Map<string, Passage[]>();
+    visible.forEach(node => {
+      const community = graph.memberships[node.id] ?? 'retrieval-context';
+      if (!groups.has(community)) groups.set(community, []);
+      groups.get(community)!.push(node);
+    });
+    const labels = new Map(graph.communities.map(item => [item.id, item.label]));
+    const ordered = [...groups].sort((a, b) => a[0].localeCompare(b[0]));
+    const output: GraphNode[] = [];
+    ordered.forEach(([community, members], groupIndex) => {
+      const centerAngle = groupIndex * 2.39996;
+      const centerRadius = ordered.length < 2 ? 0 : 100 * Math.sqrt(groupIndex + 1);
+      members.sort((a, b) => a.id.localeCompare(b.id)).forEach((node, index) => {
+        const angle = index * 2.39996;
+        const radius = 24 * Math.sqrt(index);
+        output.push({ id: node.id, label: handles.get(node.id) ?? node.title.slice(0, 32),
+          node_type: 'passage', community_id: community,
+          community_label: labels.get(community) ?? 'Retrieval context',
+          x: centerRadius * Math.cos(centerAngle) + radius * Math.cos(angle),
+          y: centerRadius * Math.sin(centerAngle) + radius * Math.sin(angle),
+          color: handles.has(node.id) ? '#047857' : returned.includes(node.id) ? '#2563eb' : '#7b8794',
+          size: handles.has(node.id) ? 8 : returned.includes(node.id) ? 6 : 4,
+        });
+      });
+    });
+    return output;
+  }, [visible, graph.communities, graph.memberships, handles, returned]);
+  const mapEdges = useMemo(() => {
     const included = new Set(visible.map(node => node.id));
-    const cy = cytoscape({
-      container: container.current,
-      elements: [
-        ...(contextOnly || !showTrace ? [] : graph.communities.map(({ id, label }) => ({
-          data: { id: 'community:' + id, label: (collapsed.includes(id) ? '+ ' : '') + label, community: id },
-          classes: 'community',
-        }))),
-        ...visible.map(({ id, title }) => ({
-          data: { id, label: handles.has(id) ? handles.get(id) : title.slice(0, 28),
-            parent: showTrace && !contextOnly && graph.memberships[id] ? 'community:' + graph.memberships[id] : undefined },
-          classes: handles.has(id) ? 'context' : returned.includes(id) ? 'returned' : '',
-        })),
-        ...[...new Map([...extra.edges.map(edge => ({ ...edge, explored: true })),
-          ...graph.edges.map(edge => ({ ...edge, explored: false }))]
-          .map(edge => [JSON.stringify([edge.source, edge.target, edge.type]), edge])).values()]
-          .filter(edge => included.has(edge.source) && included.has(edge.target))
-          .map(edge => ({
-            data: { source: edge.source, target: edge.target },
-            classes: (edge.explored ? 'explored ' : '') + (edge.type === 'semantic_similarity' ? 'semantic' : 'explicit'),
-          })),
-      ],
-      layout: { name: 'cose', animate: false, randomize: false, padding: 32 },
-      minZoom: 0.1,
-      maxZoom: 3,
-      style: [
-        { selector: 'node', style: { label: 'data(label)', 'font-size': 12, width: 36, height: 36, 'background-color': '#64748b' } },
-        { selector: '.community', style: { 'background-opacity': 0.12, 'border-width': 1,
-          'border-color': '#64748b', 'text-valign': 'top', 'color': '#9a3412', 'font-size': 14, 'font-weight': 'bold', padding: '16px' } },
-        { selector: '.returned', style: { 'background-color': '#2563eb' } },
-        { selector: '.context', style: { 'background-color': '#047857', 'border-color': '#064e3b', 'border-width': 3 } },
-        { selector: 'edge', style: { width: 2, 'curve-style': 'bezier', 'line-color': '#475569' } },
-        { selector: '.explicit', style: { 'target-arrow-shape': 'triangle', 'target-arrow-color': '#475569' } },
-        { selector: '.semantic', style: { 'line-style': 'dashed' } },
-        { selector: '.explored', style: { opacity: 0.35 } },
-      ],
+    const byKey = new Map<string, GraphEdge>();
+    [...graph.edges, ...extra.edges].forEach(edge => {
+      if (!included.has(edge.source) || !included.has(edge.target)) return;
+      const key = JSON.stringify([edge.source, edge.target, edge.type]);
+      const explored = extra.edges.includes(edge);
+      byKey.set(key, { source: edge.source, target: edge.target, type: edge.type,
+        color: explored ? '#596a7a55' : edge.type === 'semantic_similarity' ? '#64748b99' : '#226650bb',
+        size: explored ? 1 : edge.type === 'semantic_similarity' ? 0.7 : 1.3 });
     });
-    canvas.current = cy;
-    cy.on('mouseover', 'node', event => setPreview(event.target.id()));
-    cy.on('mouseout', 'node', () => setPreview(undefined));
-    cy.on('tap', 'node', event => {
-      const community = event.target.data('community');
-      if (community) setCollapsed(current => current.includes(community)
-        ? current.filter(id => id !== community) : [...current, community]);
-      else setSelected(event.target.id());
-    });
-    return () => { canvas.current = null; cy.destroy(); };
-  }, [graph, extra, collapsed, contextOnly, showTrace, returned]);
-
-  function zoom(factor: number) {
-    const cy = canvas.current;
-    if (cy) cy.zoom({ level: cy.zoom() * factor, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
-  }
+    return [...byKey.values()];
+  }, [graph.edges, extra.edges, visible]);
+  const edgeTypes = useMemo(() => new Set(mapEdges.map(edge => edge.type)), [mapEdges]);
 
   async function expand(id: string) {
     setLoading(true);
@@ -110,11 +97,8 @@ export function RetrievalGraph({ graph, searchId, returned }: {
       const neighbors: Neighborhood = await response.json();
       setExtra(current => ({ nodes: [...current.nodes, ...neighbors.nodes], edges: [...current.edges, ...neighbors.edges] }));
       setExpanded(current => [...current, id]);
-    } catch (failure) {
-      setError(String(failure));
-    } finally {
-      setLoading(false);
-    }
+    } catch (failure) { setError(String(failure)); }
+    finally { setLoading(false); }
   }
 
   if (!graph.nodes.length && !graph.communities.length) return null;
@@ -127,18 +111,16 @@ export function RetrievalGraph({ graph, searchId, returned }: {
       <li><span className="graph-key returned-key" /> <strong>{returned.length - graph.context.length} other results</strong> · blue, returned by search</li>
       {showTrace && !contextOnly && <li><span className="graph-key" /> <strong>{candidates.length} additional retrieval passages</strong> · gray seeds, community samples, or linked candidates outside the results. Neighbors you expand also appear gray.</li>}
     </ul>
-    <p>Dashed lines show semantic similarity. Arrows show explicit links. Faded lines appeared when you explored neighbors.</p>
+    <p>Thin gray lines show semantic similarity. Solid green lines show explicit links. Faded lines appeared when you explored neighbors.</p>
     <div className="graph-controls">
       <label><input type="checkbox" checked={contextOnly} onChange={event => {
         setContextOnly(event.target.checked); setPreview(undefined);
       }} /> Context only</label>
       <label><input type="checkbox" checked={showTrace && !contextOnly} disabled={contextOnly}
         onChange={event => { setShowTrace(event.target.checked); setPreview(undefined); }} /> Show retrieval trace</label>
-      <button type="button" onClick={() => zoom(1.3)}>Zoom in</button>
-      <button type="button" onClick={() => zoom(1 / 1.3)}>Zoom out</button>
-      <button type="button" onClick={() => canvas.current?.fit(undefined, 32)}>Fit graph</button>
     </div>
-    <div ref={container} className="retrieval-canvas" aria-hidden="true" />
+    <CommunityGraph nodes={mapNodes} edges={mapEdges} selectedId={selected} onSelect={setSelected}
+      onHover={setPreview} visibleEdgeTypes={edgeTypes} showCameraControls />
     <p className="graph-preview">{hovered && <><strong>{hovered.title}</strong><br />{roles(hovered.id)}<br />{hovered.text.slice(0, 320)}</>}</p>
     <details>
       <summary>Browse passages and communities</summary>

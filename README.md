@@ -25,6 +25,33 @@ The audit compares prior exclusions with fresh HTML classification. Pages flagge
 
 The first build command publishes a lexical SQLite index with exact title and section matching and FTS5 BM25. It requires no model or API credential. The shared evidence budget is measured in words. The embedding adapter separately windows long model inputs using the model tokenizer.
 
+## Graph explorer
+
+The application has a **Graph explorer** section for the full passage graph. It shows the passage graph from the active tracked release, with saved community-aware positions. Search-attached **Retrieval graph** stays in Search and shows the passages and communities involved in that query. The two views answer different questions and remain separate.
+
+Install the frontend packages before creating a tracked release. The release pipeline runs the local TypeScript layout script after building the semantic and structural graph artifacts, then stores the finished `graph_map.json` in that immutable release. The browser never computes a force layout. For an existing legacy dense snapshot, create the map without rereading HTML or rebuilding embeddings:
+
+```powershell
+rtk proxy .venv/Scripts/python.exe -B -m app.cli build-graph-map
+```
+
+The legacy map is stored under the dense snapshot's database digest. Before serving it, the API checks both that digest and a fingerprint of the graph artifacts used to build the map. To create a new fully tracked release from the corpus, use `app.cli run --publish`.
+
+The map is passage-centered. It displays semantic similarity, adjacent passage, and resolved HTML hyperlink relationships. Document and section containment records and unresolved link observations remain available in the source graph artifacts but are not drawn as passage edges. Use the search field, community selector, and relationship layer checkboxes to narrow the map. Selecting a passage shows its source excerpt and link.
+
+On the local 17,685-passage snapshot, the map contains 211,536 edges (185,969 semantic, 15,949 adjacent-passage, and 9,618 resolved hyperlinks). The saved JSON is about 36.3 MB and transferred at about 8.7 MB with gzip in a local API smoke check.
+
+## Local browser setup
+
+From `frontend/`, install the pinned Sigma.js and graph layout dependencies:
+
+```powershell
+rtk npm.cmd ci
+rtk npm.cmd run build
+```
+
+These frontend packages are also required when `app.cli run` or `app.cli build-graph-map` computes layout, because the pipeline invokes the local ForceAtlas2 script.
+
 ## Local embedding and graph setup
 
 Install the pinned full environment after creating the virtual environment.
@@ -68,7 +95,7 @@ Git tracks the application, documentation, dependency locks, and small synthetic
 
 ## Browser interface
 
-From `frontend/`, run `rtk npm.cmd ci` then `rtk npm.cmd run build`. From the repository root, run `rtk proxy .venv/Scripts/python.exe -m uvicorn app.api:app --host 127.0.0.1 --port 8000`. Open `http://127.0.0.1:8000`. Choose Keyword if only the lexical index is available. The answer action is disabled unless both `OPENAI_API_KEY` and `WSBC_ANSWER_MODEL` are set. Enabling answers permits a single provider request containing the selected HTML excerpts per explicit action.
+After setting up the frontend and building a graph map, from the repository root run `rtk proxy .venv/Scripts/python.exe -m uvicorn app.api:app --host 127.0.0.1 --port 8000`. Open `http://127.0.0.1:8000`. Choose Keyword if only the lexical index is available. The answer action is disabled unless both `OPENAI_API_KEY` and `WSBC_ANSWER_MODEL` are set. Enabling answers permits a single provider request containing the selected HTML excerpts per explicit action.
 
 If your answer settings are in a local `.env` file, install `python-dotenv` with `rtk proxy .venv/Scripts/python.exe -m pip install python-dotenv` and append `--env-file .env` to the server command.
 

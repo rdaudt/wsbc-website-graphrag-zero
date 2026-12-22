@@ -7,13 +7,20 @@
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
-    "cytoscape": "^3.35.1",
+    "@react-sigma/core": "6.0.0",
+    "@sigma/layer-webgl": "4.0.1",
+    "graphology": "0.26.0",
+    "graphology-layout-forceatlas2": "0.10.1",
+    "graphology-types": "0.24.8",
     "react": "19.1.1",
-    "react-dom": "19.1.1"
+    "react-dom": "19.1.1",
+    "sigma": "4.1.4"
   },
   "devDependencies": {
+    "@types/node": "26.6.12",
     "@types/react": "19.1.12",
     "@types/react-dom": "19.1.9",
+    "tsx": "4.23.16",
     "typescript": "5.9.2",
     "vite": "7.1.5"
   }

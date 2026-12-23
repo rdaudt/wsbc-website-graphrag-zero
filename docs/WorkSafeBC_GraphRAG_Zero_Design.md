@@ -560,6 +560,23 @@ The supplied crawler manifest contains 2,003 mappings. The index contains 1,736 
 
 Eight automated tests passed. A three-document real-model fixture completed all five retrieval modes and demonstrated an anchored link. A deterministic regression fixture demonstrated broader topic coverage at a shared two-passage budget. The React production build, local HTTP smoke checks, staged refresh and rollback also passed. The fixture and full-corpus retrieval runs recorded zero generative calls.
 
+#### Graph explorer measurements (2026-12-22)
+
+Measured on the 17,685-passage, 211,536-edge release `beb5374ad7df` on a Windows 11 laptop running Chrome against the local API; single runs, not averages.
+
+| Measure | Result |
+|---|---|
+| `graph_map.json` size | 36.3 MB uncompressed (gzip transfer about 8.7 MB) |
+| Map fetch (uncompressed body, local, no cache) | 2.6 s |
+| Click on Graph explorer to first rendered map | 3.0 s |
+| Pan/zoom with default semantic edges (60 wheel zoom steps) | median 16.7 ms, p95 17.0 ms, max 49.9 ms frame interval |
+| JS heap after render | about 254 MB |
+| ForceAtlas2 layout, 300 iterations | about 40 s per build |
+
+Frame intervals sit at the 60 Hz display refresh, so they show no dropped frames beyond one 49.9 ms hitch; this does not show the renderer's ceiling, and other edge layers were not measured. Defaults were not changed: only the semantic-similarity layer is on at load, and contours are limited to the 12 largest communities.
+
+`backend/tests/test_graph_release_scale.py` runs against the active release and is skipped when none is present. It checks node, edge and community counts against the source artifacts, finite coordinates, and that two layout builds from the same input, plus the shipped map, agree within 0.05 units.
+
 The full comparison ran on Windows 11 with Python 3.12.10 and an eight-logical-CPU Intel host. The runner records model startup, an initial query per mode, and steady-state measurements after warmup. The five holdout exact lookups ranked first in all modes. Compared with hybrid, Zero + structure increased provisional linked topic recall from 30% to 70% and broad topic recall from 20.0% to 26.7%. It took 2,890 ms p95 for linked and 2,648 ms p95 for broad holdout queries, above the two-second target. Zero alone reached 13.3% broad topic recall. All three out-of-scope holdout queries returned evidence under every engine mode. The HTTP-only PDF scope guard is outside this comparison. Independent domain review, unsupported-query handling and structural traversal latency remain open. [Full comparison report](../data/eval/full-comparison/report.md)
 
 ## 17. Tracked backend runs

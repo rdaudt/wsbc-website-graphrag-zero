@@ -50,6 +50,9 @@ def main():
     graph.add_argument("--resolution", type=float, default=1.0)
     graph.add_argument("--max-depth", type=int, default=3)
     graph.add_argument("--min-split", type=int, default=40)
+    graph_map = commands.add_parser("build-graph-map")
+    graph_map.add_argument("--index", type=Path, default=Path("data/snapshots/lexical.sqlite"))
+    graph_map.add_argument("--vectors", type=Path, default=Path("data/snapshots/dense"))
     runner = commands.add_parser("eval")
     runner.add_argument("--questions", type=Path, required=True)
     runner.add_argument("--index", type=Path, default=Path("data/snapshots/lexical.sqlite"))
@@ -207,6 +210,13 @@ def execute(args):
         output = build_graph(args.index, args.vectors, k=args.k, threshold=args.threshold,
                              seed=args.seed, resolution=args.resolution, max_depth=args.max_depth,
                              min_split=args.min_split)
+    elif args.command == "build-graph-map":
+        from hashlib import sha256
+        from .graph_layout import compute_graph_map
+
+        snapshot = sha256(args.index.read_bytes()).hexdigest()
+        output = compute_graph_map(args.index, args.vectors / snapshot,
+                                   args.vectors / snapshot / "graph_map.json")
     elif args.command == "rollback":
         from .refresh import rollback
 

@@ -60,7 +60,7 @@ No online retrieval dependency on a generative language model. Query embeddings 
 | Graph | igraph + leidenalg | Sparse weighted graph; NetworkX optional for inspection/export |
 | Topic labels | deterministic TF-IDF n-grams / headings | No LLM labels or summaries |
 | Frontend | React + TypeScript (Vite) | Distinct, accessible independent search UI |
-| Graph explorer | bounded graph visualization library, optional | Provide accessible list/table fallback |
+| Graph explorer | Sigma.js v4 / Graphology | Versioned passage graph map with a keyboard-accessible search result and detail list |
 | Answer provider | configurable adapter; disabled by default | API or local generation; no provider assumed |
 | Testing | pytest, Vitest, Playwright or equivalent | Offline fixture and integration tests |
 
@@ -550,14 +550,32 @@ The supplied crawler manifest contains 2,003 mappings. The index contains 1,736 
 |---|---|
 | Code layout | The Python package uses focused modules under `backend/app/`, with `corpus.py`, `index.py`, `dense.py`, `graph.py`, `structure.py`, `api.py`, `evaluation.py` and `refresh.py`. The React application is under `frontend/`. The earlier directory tree is the target decomposition. |
 | Storage and publication | Audit decisions, document metadata, aliases, passages and FTS5 are stored in `data/snapshots/lexical.sqlite`. Dense and graph artifacts live under `data/snapshots/dense/<database-digest>/`. Semantic edges and structural edges are typed JSONL, and topic metadata and memberships are in `topics.json` alongside `topic_vectors.npy`. Refresh stages a replacement lexical database and finishes dependent artifacts before replacing the active database. Previous databases are kept for rollback. |
+| Graph explorer | Tracked release construction writes normalized passage nodes and renderable semantic, adjacent-passage, and resolved hyperlink edges to a temporary layout input. The pinned frontend ForceAtlas2 script computes community-aware coordinates before publication; validated `graph_map.json` is included in the immutable release inventory. The `build-graph-map` command can add a map to an existing legacy dense snapshot at its database-digest path. Both paths record the database digest; legacy maps also record a graph-artifact fingerprint that the API checks before serving. Sigma renders saved coordinates only. The separate Search retrieval trace keeps its query-specific nodes, roles, neighbors, and passage details. On the current 17,685-passage snapshot the map has 211,536 edges and is 36.3 MB uncompressed; an API smoke request transferred 8.7 MB with gzip in 5.3 seconds locally. |
 | Embedding | Local CPU BGE-small-en-v1.5 uses revision `5c38ec7c405ec4b44b94cc5a9bb96e735b38267a`. The build length-groups inputs for batching and windows long formatted inputs using the model tokenizer before pooling. Passage text and offsets remain unchanged. SQLite caches vectors by formatted input and compatible model fingerprint under `data/cache/embeddings.sqlite`. |
 | Retrieval | Exact/FTS5, FAISS inner product, reciprocal-rank fusion, Leiden topic selection and diversity reranking are active. Structural traversal follows bounded document-level links to included pages or uniquely resolved anchors and supports explicit singular OHS Regulation citations when the section is uniquely identified. Source-section attribution for ordinary links remains a target. `zero_neighbors` is available through the CLI and benchmark. Passage segmentation and the shared evidence budget currently count words. |
-| Search API | The current search request accepts `query`, `mode`, `limit`, and optional `document_type`, `topic_id` and `language`. The UI groups returned passages by page. The API includes health, status, filters, document sections, topics, graph neighborhoods and comparison. The experiment runner writes local CSV, JSON and Markdown reports. The stored-run endpoint, richer error envelope and request-specific token limits in §8 are target contract items. |
+| Search API | The current search request accepts `query`, `mode`, `limit`, and optional `document_type`, `topic_id` and `language`. The UI groups returned passages by page. The API includes health, status, filters, document sections, topics, graph neighborhoods, full graph map, graph text search, graph node details, and comparison. Graph map/search/node routes are bound to the active release. The experiment runner writes local CSV, JSON and Markdown reports. The stored-run endpoint, richer error envelope and request-specific token limits in §8 are target contract items. |
 | Optional answers | The answer endpoint accepts `search_id` and uses the query and evidence retained in a bounded in-memory cache. Both `OPENAI_API_KEY` and `WSBC_ANSWER_MODEL` are required to enable the provider. A single request is allowed and citation handles are mechanically validated. Fixture verification uses a simulated provider. |
 
 ### Verification and benchmark findings
 
 Eight automated tests passed. A three-document real-model fixture completed all five retrieval modes and demonstrated an anchored link. A deterministic regression fixture demonstrated broader topic coverage at a shared two-passage budget. The React production build, local HTTP smoke checks, staged refresh and rollback also passed. The fixture and full-corpus retrieval runs recorded zero generative calls.
+
+#### Graph explorer measurements (2026-12-22)
+
+Measured on the 17,685-passage, 211,536-edge release `beb5374ad7df` on a Windows 11 laptop running Chrome against the local API; single runs, not averages.
+
+| Measure | Result |
+|---|---|
+| `graph_map.json` size | 36.3 MB uncompressed (gzip transfer about 8.7 MB) |
+| Map fetch (uncompressed body, local, no cache) | 2.6 s |
+| Click on Graph explorer to first rendered map | 3.0 s |
+| Pan/zoom with default semantic edges (60 wheel zoom steps) | median 16.7 ms, p95 17.0 ms, max 49.9 ms frame interval |
+| JS heap after render | about 254 MB |
+| ForceAtlas2 layout, 300 iterations | about 40 s per build |
+
+Frame intervals sit at the 60 Hz display refresh, so they show no dropped frames beyond one 49.9 ms hitch; this does not show the renderer's ceiling, and other edge layers were not measured. Defaults were not changed: only the semantic-similarity layer is on at load, and contours are limited to the 12 largest communities.
+
+`backend/tests/test_graph_release_scale.py` runs against the active release and is skipped when none is present. It checks node, edge and community counts against the source artifacts, finite coordinates, and that two layout builds from the same input, plus the shipped map, agree within 0.05 units.
 
 The full comparison ran on Windows 11 with Python 3.12.10 and an eight-logical-CPU Intel host. The runner records model startup, an initial query per mode, and steady-state measurements after warmup. The five holdout exact lookups ranked first in all modes. Compared with hybrid, Zero + structure increased provisional linked topic recall from 30% to 70% and broad topic recall from 20.0% to 26.7%. It took 2,890 ms p95 for linked and 2,648 ms p95 for broad holdout queries, above the two-second target. Zero alone reached 13.3% broad topic recall. All three out-of-scope holdout queries returned evidence under every engine mode. The HTTP-only PDF scope guard is outside this comparison. Independent domain review, unsupported-query handling and structural traversal latency remain open. [Full comparison report](../data/eval/full-comparison/report.md)
 

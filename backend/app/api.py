@@ -16,10 +16,13 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .index import search
+from .graph_layout import graph_fingerprint, validate_graph_map
 from .releases import active_release
 from .run_manifest import atomic_json, now
 
@@ -60,6 +63,7 @@ async def lifespan(_):
 
 
 app = FastAPI(title="WorkSafeBC GraphRAG Zero", lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
 @app.middleware("http")
@@ -449,6 +453,111 @@ def neighborhood(node_id: str, search_id: str | None = None):
         with closing(connect()) as db:
             return {"node_id": node_id, "edges": edges, "nodes": graph_nodes(db, ids)}
     return {"node_id": node_id, "edges": edges}
+
+
+@lru_cache(maxsize=4)
+def load_graph_map(path: str, modified: int):
+    del modified
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def graph_map_path():
+    release = current_release()
+    file = release.database.parent / "graph_map.json"
+    if not file.is_file() and release.release_id is None:
+        digest = sha256(release.database.read_bytes()).hexdigest()
+        file = release.vectors / digest / "graph_map.json"
+    if not file.is_file():
+        raise HTTPException(503, "Build a release with the full graph map first")
+    return release, file
+
+
+def current_graph_map(release, file):
+    try:
+        graph = load_graph_map(str(file), file.stat().st_mtime_ns)
+    except (OSError, ValueError) as error:
+        raise HTTPException(503, "The active graph map is unavailable or invalid") from error
+    snapshot_id = sha256(release.database.read_bytes()).hexdigest()
+    map_snapshot = graph.get("snapshot_id")
+    if map_snapshot is not None and map_snapshot != snapshot_id:
+        raise HTTPException(409, "Graph map snapshot changed. Rebuild the graph map.")
+    if map_snapshot is None and release.release_id is None:
+        raise HTTPException(409, "Graph map snapshot changed. Rebuild the graph map.")
+    stored_graph_fingerprint = graph.get("graph_fingerprint")
+    if release.release_id is None or stored_graph_fingerprint is not None:
+        try:
+            actual_graph_fingerprint = graph_fingerprint(release.vectors / snapshot_id)
+        except OSError as error:
+            raise HTTPException(503, "The active graph source artifacts are unavailable") from error
+        if stored_graph_fingerprint != actual_graph_fingerprint:
+            raise HTTPException(409, "Graph source artifacts changed. Rebuild the graph map.")
+    return graph, snapshot_id
+
+
+def require_snapshot(requested: str | None, current: str):
+    if requested is not None and requested != current:
+        raise HTTPException(409, "Graph snapshot changed. Reload the explorer.")
+
+
+@app.get("/api/v1/graph/map")
+def full_graph_map():
+    release, file = graph_map_path()
+    _, snapshot_id = current_graph_map(release, file)
+    return FileResponse(file, media_type="application/json", headers={
+        "X-Graph-Release": release.release_id or "legacy",
+        "X-Graph-Snapshot": snapshot_id,
+    })
+
+
+@app.get("/api/v1/graph/search")
+def search_graph_nodes(q: str, community_id: str | None = None,
+                       limit: int = 12, release_id: str | None = None,
+                       snapshot_id: str | None = None):
+    if not q.strip() or len(q) > 200 or not 1 <= limit <= 50:
+        raise HTTPException(422, "Use a nonempty query up to 200 characters and a limit from 1 to 50")
+    release, file = graph_map_path()
+    if release_id is not None and release_id != (release.release_id or "legacy"):
+        raise HTTPException(409, "Active graph release changed. Reload the explorer.")
+    graph, current_snapshot = current_graph_map(release, file)
+    require_snapshot(snapshot_id, current_snapshot)
+    membership = {node["id"]: node["community_id"] for node in graph["nodes"]}
+    if community_id is not None and community_id not in {item["id"] for item in graph["communities"]}:
+        raise HTTPException(404, "Community not found")
+    eligible = ({node_id for node_id, value in membership.items() if value == community_id}
+                if community_id else None)
+    with closing(connect()) as db:
+        hits = search(db, q, limit=limit, eligible=eligible)
+    return {**release.provenance(), "results": [{
+        "id": row["id"], "label": row["section"][-1] if row["section"] else row["title"],
+        "community_id": membership[row["id"]],
+        "community_label": next(item["label"] for item in graph["communities"]
+                                 if item["id"] == membership[row["id"]]),
+        "title": row["title"], "url": row["url"], "anchor": row["anchor"],
+        "text": row["text"][:700],
+    } for row in hits]}
+
+
+@app.get("/api/v1/graph/node/{node_id}")
+def full_graph_node(node_id: str, release_id: str | None = None, snapshot_id: str | None = None):
+    release, file = graph_map_path()
+    if release_id is not None and release_id != (release.release_id or "legacy"):
+        raise HTTPException(409, "Active graph release changed. Reload the explorer.")
+    graph, current_snapshot = current_graph_map(release, file)
+    require_snapshot(snapshot_id, current_snapshot)
+    nodes = {node["id"]: node for node in graph["nodes"]}
+    node = nodes.get(node_id)
+    if node is None:
+        raise HTTPException(404, "Graph node not found")
+    with closing(connect()) as db:
+        db.row_factory = sqlite3.Row
+        row = db.execute("""
+            SELECT p.id,p.text,p.section,p.anchor,d.title,d.url
+            FROM passages p JOIN documents d ON d.id=p.document_id WHERE p.id=?
+        """, (node_id,)).fetchone()
+    return {**release.provenance(), "id": node_id, "label": node["label"],
+            "community_id": node["community_id"], "community_label": node["community_label"],
+            "title": row["title"], "text": row["text"], "section": json.loads(row["section"]),
+            "url": row["url"], "anchor": row["anchor"]}
 
 
 @app.post("/api/v1/experiments/compare")

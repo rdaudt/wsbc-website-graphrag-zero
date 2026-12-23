@@ -12,6 +12,7 @@ from .corpus import audit
 from .crawl import audit_url
 from .dense import LocalEmbeddings, build_dense, load_vector_artifacts
 from .graph import build_graph
+from .graph_layout import compute_graph_map, validate_graph_map
 from .index import build
 from .releases import pointer, publish, read_release, release_metadata
 from .run_manifest import RunRecorder, atomic_json, contained, load_manifest, read_events, verify_run
@@ -98,7 +99,7 @@ def reconcile_acquisition(lineage, sources):
     return dict(Counter(row["acquisition_status"] for row in lineage if "acquisition_status" in row))
 
 
-def validate(database, vectors, digest, lineage):
+def validate(database, vectors, digest, lineage, graph_map=None):
     import numpy as np
 
     folder = vectors / digest
@@ -153,6 +154,8 @@ def validate(database, vectors, digest, lineage):
                 raise ValueError("Passage source differs from audited bytes")
             row["canonical_document_id"] = key
             row["alias"] = row["url"] in aliases
+    if graph_map is not None:
+        validate_graph_map(graph_map, known)
 
 
 def run_pipeline(args, provider_factory=LocalEmbeddings):
@@ -165,6 +168,9 @@ def run_pipeline(args, provider_factory=LocalEmbeddings):
         "chunk_words": 320, "crawl": False, "publish": args.publish,
         "graph": {"k": 15, "threshold": .45, "seed": 42, "resolution": 1.0,
                   "max_depth": 3, "min_split": 40},
+        "graph_layout": {"algorithm": "graphology-forceatlas2", "iterations": 300,
+                         "internal_edge_weight": 4, "cross_community_edge_weight": 0.05,
+                         "community_initialization": "sunflower-spiral"},
         "evaluation": {"limit": 12, "modes": args.modes.split(",")} if args.questions else None,
     }
     marker = args.manifest.parent / "crawl_lineage.json"
@@ -218,8 +224,12 @@ def run_pipeline(args, provider_factory=LocalEmbeddings):
                 database_digest = info["snapshot"]
             with recorder.stage("graphs") as info:
                 info.update(build_graph(database, vectors, **configuration["graph"]))
+                graph_map = stage / "graph_map.json"
+                map_info = compute_graph_map(database, vectors / database_digest, graph_map)
+                info["map_input"] = map_info["input"]
+                info["map"] = map_info["layout"]
             with recorder.stage("validate"):
-                validate(database, vectors, database_digest, lineage)
+                validate(database, vectors, database_digest, lineage, stage / "graph_map.json")
                 write_corpus(corpus_file, lineage)
                 recorder.register_file("corpus_lineage", corpus_file)
             metadata = release_metadata(stage, recorder.id, database_digest, configuration)

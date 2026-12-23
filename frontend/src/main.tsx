@@ -1,7 +1,11 @@
-import { RetrievalGraph, type GraphData } from './RetrievalGraph';
-import { useEffect, useState, type FormEvent } from 'react';
+import type { GraphData } from './RetrievalGraph';
+import { ErrorBoundary } from './ErrorBoundary';
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
+
+const GraphExplorer = lazy(() => import('./GraphExplorer').then(module => ({ default: module.GraphExplorer })));
+const RetrievalGraph = lazy(() => import('./RetrievalGraph').then(module => ({ default: module.RetrievalGraph })));
 
 type Evidence = { id:string; document_id:string; title:string; url:string; anchor:string|null; section:string[]; text:string; kind:string; retrieval_reasons:string[]; topic_ids?:string[] };
 type Results = { graph?:GraphData; warnings?:string[]; mode:string; search_id:string; results:Evidence[]; trace:{ retrieval_ms:number } };
@@ -122,6 +126,7 @@ function App() {
   const [related,setRelated] = useState<Topic[]>([]);
   const [representatives,setRepresentatives] = useState<Pick<Evidence,'id'|'title'|'url'|'anchor'|'text'>[]>([]);
   const [edges,setEdges] = useState<Record<string,unknown>[]|null>(null);
+  const [activeTab,setActiveTab] = useState<'search'|'graph'>('search');
   const [diagnostics,setDiagnostics] = useState<{document_types?:Record<string,number>}|null>(null);
   useEffect(()=>{
     fetch('/api/v1/index/status').then(response=>response.json()).then(data=>{
@@ -180,6 +185,13 @@ function App() {
 
   return <main>
     <header><h1>WorksafeBC GraphRag Zero Search</h1><p>Experimental search over an offline collection of WorkSafeBC HTML pages. PDFs and wrappers are excluded. This is an independent service.</p></header>
+    <nav className="app-tabs" role="tablist" aria-label="Application sections">
+      <button type="button" role="tab" id="search-tab" aria-selected={activeTab==='search'}
+        aria-controls="search-panel" onClick={()=>setActiveTab('search')}>Search</button>
+      <button type="button" role="tab" id="graph-tab" aria-selected={activeTab==='graph'}
+        aria-controls="graph-panel" onClick={()=>setActiveTab('graph')}>Graph explorer</button>
+    </nav>
+    <div role="tabpanel" id="search-panel" aria-labelledby="search-tab" hidden={activeTab!=='search'}>
     <form onSubmit={run}>
       <label htmlFor="query">Search the collection</label>
       <div className="search"><input id="query" value={query} onChange={event=>setQuery(event.target.value)} maxLength={500} required/><button disabled={busy}>Search</button></div>
@@ -197,8 +209,10 @@ function App() {
       <button type="button" onClick={()=>explore()}>Explore topics</button>
     </div>
     <p role="status">{status}</p>
-    {results?.graph && <RetrievalGraph key={results.search_id} graph={results.graph}
-      searchId={results.search_id} returned={results.results.map(row=>row.id)} />}
+    {results?.graph && <Suspense fallback={<p role="status">Loading retrieval graph…</p>}>
+      <ErrorBoundary key={results.search_id} label="Retrieval graph"><RetrievalGraph graph={results.graph}
+        searchId={results.search_id} returned={results.results.map(row=>row.id)} /></ErrorBoundary>
+    </Suspense>}
     {!!comparison.length && <section><h2>Mode comparison</h2><div className="comparison">{comparison.map(run=><div key={run.mode}>
       <h3>{modes.find(([key])=>key===run.mode)?.[1]}</h3><p>{Math.round(run.trace.retrieval_ms)} ms</p>
       <ol>{run.results.map(row=><li key={row.id}><a target="_blank" rel="noopener noreferrer" href={source(row.url,row.anchor)}>{row.title}</a></li>)}</ol>
@@ -232,6 +246,10 @@ function App() {
     <details onToggle={event=>{if(event.currentTarget.open && !diagnostics) fetch('/api/v1/index/status').then(response=>response.json()).then(setDiagnostics).catch(()=>setStatus('Diagnostics unavailable.'));}}>
       <summary>Index diagnostics</summary>{diagnostics && <pre>{JSON.stringify(diagnostics,null,2)}</pre>}
     </details>
+    </div>
+    <div role="tabpanel" id="graph-panel" aria-labelledby="graph-tab" hidden={activeTab!=='graph'}>
+      {activeTab==='graph' && <Suspense fallback={<p role="status">Loading graph explorer…</p>}><ErrorBoundary label="Graph explorer"><GraphExplorer/></ErrorBoundary></Suspense>}
+    </div>
   </main>;
 }
 

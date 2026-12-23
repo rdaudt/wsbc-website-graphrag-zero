@@ -79,3 +79,14 @@ def test_graph_search_and_details_reject_a_stale_release(graph_release):
     with pytest.raises(HTTPException) as detail:
         api.full_graph_node(graph_release, release_id="older-release")
     assert detail.value.status_code == 409
+
+
+def test_graph_search_and_details_reject_a_different_snapshot(graph_release):
+    with pytest.raises(HTTPException) as search:
+        api.search_graph_nodes("Harness", snapshot_id="other-snapshot")
+    assert search.value.status_code == 409
+    with pytest.raises(HTTPException) as detail:
+        api.full_graph_node(graph_release, snapshot_id="other-snapshot")
+    assert detail.value.status_code == 409
+    snapshot = api.full_graph_map().headers["X-Graph-Snapshot"]
+    assert api.full_graph_node(graph_release, snapshot_id=snapshot)["id"] == graph_release

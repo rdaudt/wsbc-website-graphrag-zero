@@ -494,6 +494,11 @@ def current_graph_map(release, file):
     return graph, snapshot_id
 
 
+def require_snapshot(requested: str | None, current: str):
+    if requested is not None and requested != current:
+        raise HTTPException(409, "Graph snapshot changed. Reload the explorer.")
+
+
 @app.get("/api/v1/graph/map")
 def full_graph_map():
     release, file = graph_map_path()
@@ -506,13 +511,15 @@ def full_graph_map():
 
 @app.get("/api/v1/graph/search")
 def search_graph_nodes(q: str, community_id: str | None = None,
-                       limit: int = 12, release_id: str | None = None):
+                       limit: int = 12, release_id: str | None = None,
+                       snapshot_id: str | None = None):
     if not q.strip() or len(q) > 200 or not 1 <= limit <= 50:
         raise HTTPException(422, "Use a nonempty query up to 200 characters and a limit from 1 to 50")
     release, file = graph_map_path()
     if release_id is not None and release_id != (release.release_id or "legacy"):
         raise HTTPException(409, "Active graph release changed. Reload the explorer.")
-    graph, _ = current_graph_map(release, file)
+    graph, current_snapshot = current_graph_map(release, file)
+    require_snapshot(snapshot_id, current_snapshot)
     membership = {node["id"]: node["community_id"] for node in graph["nodes"]}
     if community_id is not None and community_id not in {item["id"] for item in graph["communities"]}:
         raise HTTPException(404, "Community not found")
@@ -531,11 +538,12 @@ def search_graph_nodes(q: str, community_id: str | None = None,
 
 
 @app.get("/api/v1/graph/node/{node_id}")
-def full_graph_node(node_id: str, release_id: str | None = None):
+def full_graph_node(node_id: str, release_id: str | None = None, snapshot_id: str | None = None):
     release, file = graph_map_path()
     if release_id is not None and release_id != (release.release_id or "legacy"):
         raise HTTPException(409, "Active graph release changed. Reload the explorer.")
-    graph, _ = current_graph_map(release, file)
+    graph, current_snapshot = current_graph_map(release, file)
+    require_snapshot(snapshot_id, current_snapshot)
     nodes = {node["id"]: node for node in graph["nodes"]}
     node = nodes.get(node_id)
     if node is None:

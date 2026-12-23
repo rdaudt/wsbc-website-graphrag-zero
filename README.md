@@ -95,9 +95,9 @@ Git tracks the application, documentation, dependency locks, and small synthetic
 
 ## Browser interface
 
-After setting up the frontend and building a graph map, from the repository root run `rtk proxy .venv/Scripts/python.exe -m uvicorn app.api:app --host 127.0.0.1 --port 8000`. Open `http://127.0.0.1:8000`. Choose Keyword if only the lexical index is available. The answer action is disabled unless both `OPENAI_API_KEY` and `WSBC_ANSWER_MODEL` are set. Enabling answers permits a single provider request containing the selected HTML excerpts per explicit action.
+After setting up the frontend and building a graph map, from the repository root run `rtk proxy .venv/Scripts/python.exe -m uvicorn app.api:app --host 127.0.0.1 --port 8000 --env-file .env`. Open `http://127.0.0.1:8000`. Choose Keyword if only the lexical index is available. The answer action is disabled unless both `OPENAI_API_KEY` and `WSBC_ANSWER_MODEL` are set. Enabling answers permits a single provider request containing the selected HTML excerpts per explicit action.
 
-If your answer settings are in a local `.env` file, install `python-dotenv` with `rtk proxy .venv/Scripts/python.exe -m pip install python-dotenv` and append `--env-file .env` to the server command.
+The `--env-file .env` option loads your answer settings and needs `python-dotenv`; install it with `rtk proxy .venv/Scripts/python.exe -m pip install python-dotenv`.
 
 ## Capture a public search answer
 

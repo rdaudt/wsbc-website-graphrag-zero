@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CommunityGraph } from './CommunityGraph';
 import type { GraphMap } from './graphData';
 
@@ -7,7 +7,7 @@ type SearchResult = {
   title: string; url: string; anchor: string | null; text: string;
 };
 type NodeDetail = SearchResult & { section: string[] };
-type MapPayload = GraphMap & { release_id: string; node_count: number; edge_count: number };
+type MapPayload = GraphMap & { release_id: string; snapshot_id: string; node_count: number; edge_count: number };
 const source = (url: string, anchor: string | null) => anchor ? `${url}#${encodeURIComponent(anchor)}` : url;
 
 export function GraphExplorer() {
@@ -20,6 +20,7 @@ export function GraphExplorer() {
   const [community, setCommunity] = useState('');
   const [edgeTypes, setEdgeTypes] = useState<Set<string>>(new Set(['semantic_similarity']));
   const [hovered, setHovered] = useState<string>();
+  const inspectToken = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -28,6 +29,7 @@ export function GraphExplorer() {
       if (!response.ok) throw new Error(payload.detail || 'Graph map unavailable.');
       if (!cancelled) {
         setMap({ ...payload, release_id: response.headers.get('X-Graph-Release') || 'legacy',
+          snapshot_id: response.headers.get('X-Graph-Snapshot') || '',
           node_count: payload.nodes.length, edge_count: payload.edges.length });
         setStatus('');
       }
@@ -45,23 +47,30 @@ export function GraphExplorer() {
   const visibleEdges = useMemo(() => map?.edges.filter(edge => visibleIds.has(edge.source) && visibleIds.has(edge.target)) ?? [], [map, visibleIds]);
   const hoveredNode = map?.nodes.find(node => node.id === hovered);
 
+  function scope(params: URLSearchParams) {
+    params.set('release_id', map?.release_id ?? 'legacy');
+    if (map?.snapshot_id) params.set('snapshot_id', map.snapshot_id);
+    return params;
+  }
+
   async function inspect(id: string) {
+    const token = ++inspectToken.current;
     setSelected(id);
     try {
-      const params = new URLSearchParams({ release_id: map?.release_id ?? 'legacy' });
+      const params = scope(new URLSearchParams());
       const response = await fetch('/api/v1/graph/node/' + encodeURIComponent(id) + '?' + params);
       const payload = await response.json();
+      if (token !== inspectToken.current) return;
       if (!response.ok) throw new Error(payload.detail || 'Passage details unavailable.');
       setDetail(payload);
-    } catch (error) { setStatus(String(error)); }
+    } catch (error) { if (token === inspectToken.current) setStatus(String(error)); }
   }
 
   async function search(event: FormEvent) {
     event.preventDefault();
     setStatus('Searching graph nodes…');
     try {
-      const params = new URLSearchParams({ q: query, limit: '30' });
-      params.set('release_id', map?.release_id ?? 'legacy');
+      const params = scope(new URLSearchParams({ q: query, limit: '30' }));
       if (community) params.set('community_id', community);
       const response = await fetch('/api/v1/graph/search?' + params);
       const payload = await response.json();
@@ -95,7 +104,7 @@ export function GraphExplorer() {
       </form>
       <div className="community-field">
         <label htmlFor="graph-community">Community</label>
-        <select id="graph-community" value={community} onChange={event => { setCommunity(event.target.value); setResults([]); setDetail(null); }}>
+        <select id="graph-community" value={community} onChange={event => { inspectToken.current++; setCommunity(event.target.value); setResults([]); setDetail(null); }}>
           <option value="">All communities</option>
           {leaves.map(item => <option key={item.id} value={item.id}>{item.label} ({item.size})</option>)}
         </select>
